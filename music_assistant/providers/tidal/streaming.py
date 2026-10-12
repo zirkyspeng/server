@@ -60,6 +60,20 @@ def _loudness_from_gain(value: float | None) -> float | None:
     return _REPLAYGAIN_REFERENCE_LUFS - value
 
 
+# Seconds by which DASH stream details expire before their manifest route,
+# so cached details are never reused once the route may have been removed.
+_DASH_EXPIRATION_MARGIN: int = 60
+
+# Default lifetime of cached stream details (StreamDetails.expiration).
+_STREAMDETAILS_EXPIRATION: int = 600
+
+
+def _dash_route_ttl(track: Track) -> float:
+    """Return the seconds a DASH route of a track stays up without being fetched."""
+    # Track duration + buffer, so the route lives through seeks.
+    return _DASH_ROUTE_IDLE_BUFFER + (track.duration or _DASH_ROUTE_IDLE_BUFFER)
+
+
 class TidalStreamingManager:
     """Manages Tidal streaming operations."""
 
@@ -97,9 +111,13 @@ class TidalStreamingManager:
             stream_data = await self._fetch_playback_info(live_id, quality)
 
         # 4. Parse stream URL
+        expiration = _STREAMDETAILS_EXPIRATION
         manifest_type = stream_data.get("manifestMimeType", "")
         if manifest_type == _MANIFEST_DASH and "manifest" in stream_data:
             url = self._register_dash_route(track, stream_data["manifest"])
+            # the route may vanish once its timer fires: never let the stream
+            # details (and thus this URL) be reused beyond that point
+            expiration = min(expiration, int(_dash_route_ttl(track)) - _DASH_EXPIRATION_MARGIN)
             bts_codec = None
         else:
             url, bts_codec = self._get_direct_url(stream_data)
@@ -151,6 +169,7 @@ class TidalStreamingManager:
             allow_seek=True,
             loudness=loudness,
             loudness_album=loudness_album,
+            expiration=expiration,
         )
 
     async def _fetch_playback_info(self, track_id: str, quality: Any) -> dict[str, Any]:
@@ -196,7 +215,7 @@ class TidalStreamingManager:
         # ffmpeg's manifest and segment fetches extend the deadline further via
         # _serve_dash_file, but seek kills the old ffmpeg — the new one
         # may not fetch for many seconds so the idle buffer covers that gap.
-        cleanup_ttl: float = _DASH_ROUTE_IDLE_BUFFER + (track.duration or _DASH_ROUTE_IDLE_BUFFER)
+        cleanup_ttl = _dash_route_ttl(track)
 
         def _schedule_cleanup() -> None:
             """Schedule (or reschedule) idle cleanup for this DASH route."""
