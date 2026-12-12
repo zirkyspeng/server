@@ -19,7 +19,7 @@ from music_assistant_models.enums import IdentifierType, PlaybackState, PlayerFe
 from music_assistant_models.errors import PlayerUnavailableError
 from music_assistant_models.player import PlayerSource
 
-from music_assistant.constants import VERBOSE_LOG_LEVEL, PlaybackQuality
+from music_assistant.constants import VERBOSE_LOG_LEVEL, PlaybackMethod, PlaybackQuality
 from music_assistant.helpers.upnp import create_didl_metadata
 from music_assistant.models.player import DeviceInfo, Player
 from music_assistant.models.player_protocol import PlayerProtocol
@@ -83,6 +83,8 @@ class DLNAPlayer(PlayerProtocol):
     _attr_role = ProtocolRole.AUDIO
     # a renderer that starts its next track by itself plays it within this many seconds
     _attr_end_of_item_advance_delay = 5
+    # the connected device, which tells the firmware a renderer runs: None until it is known
+    device: DmrDevice | None = None
 
     def __init__(
         self,
@@ -152,6 +154,25 @@ class DLNAPlayer(PlayerProtocol):
         # drops a fetch that stays without audio for the length of a track, does not fetch
         # again, and stops with "Could not decode the audio stream" when the track ends.
         return self._runs_heos_firmware()
+
+    @property
+    def default_playback_method(self) -> PlaybackMethod:
+        """Return the playback method to use when the user picked none."""
+        if self._runs_heos_firmware():
+            # A Denon or Marantz (HEOS) renderer knows no length of a track it was handed as
+            # its next one: its display and its app show the length, and offer a seek, only
+            # for a track that is started on it.
+            return PlaybackMethod.TRACK_BY_TRACK
+        return super().default_playback_method
+
+    @property
+    def track_by_track_advance_delay(self) -> float | None:
+        """Return the seconds after which the queue starts the next item on a stopped renderer."""
+        if self._runs_heos_firmware():
+            # it reports its stop once it played a track out, and starts the next one about
+            # half a second after it got it: no wait on top of that
+            return 0
+        return super().track_by_track_advance_delay
 
     @property
     def default_playback_quality(self) -> PlaybackQuality:

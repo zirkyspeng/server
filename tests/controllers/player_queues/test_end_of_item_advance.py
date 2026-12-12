@@ -183,6 +183,19 @@ async def test_a_player_that_plays_track_by_track_gets_the_next_item_after_a_sho
     rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
 
 
+async def test_a_protocol_can_shorten_the_wait_of_track_by_track() -> None:
+    """A player that reports its stop once it played a track out is started at once."""
+    protocol = player_kinds.track_by_track()
+    protocol._attr_track_by_track_advance_delay = 0
+    rig = _Rig(protocol)
+
+    rig.stop()
+    sleep = await rig.wait()
+
+    sleep.assert_awaited_once_with(0)
+    rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
+
+
 async def test_a_player_without_a_next_track_set_to_track_by_track_gets_the_next_item() -> None:
     """A player that takes no next track plays track by track, the queue starting each next item."""
     rig = _Rig(player_kinds.no_next_track(PlaybackMethod.TRACK_BY_TRACK))

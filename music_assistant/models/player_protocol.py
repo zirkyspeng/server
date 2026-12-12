@@ -254,6 +254,9 @@ class PlayerProtocol(ABC):
     _attr_replaces_enqueued_media: bool = False
     # Set this on players that may stop at the end of an item instead of playing the next one.
     _attr_end_of_item_advance_delay: float | None = None
+    # Set this on players that report the end of an item once they played all of it, for a
+    # shorter gap between their tracks when they play track by track.
+    _attr_track_by_track_advance_delay: float | None = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Warn once about a protocol class that overrides the deprecated `requires_flow_mode`."""
@@ -964,6 +967,18 @@ class PlayerProtocol(ABC):
         item on it. None leaves the player alone.
         """
         return self._attr_end_of_item_advance_delay
+
+    @property
+    def track_by_track_advance_delay(self) -> float | None:
+        """
+        Return the seconds after which the queue starts the next item on a player that stopped.
+
+        Read while the player plays track by track (`PlaybackMethod.TRACK_BY_TRACK`), for a
+        player that stopped at the end of an item. None is the wait of the queue itself, in
+        which a command given at that moment (a skip, a stop) gets the player first. A shorter
+        wait shortens the gap between the tracks.
+        """
+        return self._attr_track_by_track_advance_delay
 
     @property
     def group_members(self) -> list[str]:

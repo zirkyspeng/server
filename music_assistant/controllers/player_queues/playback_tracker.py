@@ -964,7 +964,8 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
         ):
             return None
         if protocol.playback_method is PlaybackMethod.TRACK_BY_TRACK:
-            return TRACK_BY_TRACK_ADVANCE_DELAY
+            delay = protocol.track_by_track_advance_delay
+            return TRACK_BY_TRACK_ADVANCE_DELAY if delay is None else delay
         if protocol.playback_method is PlaybackMethod.PLAYER_QUEUE:
             return protocol.end_of_item_advance_delay
         return None

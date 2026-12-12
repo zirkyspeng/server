@@ -5,8 +5,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from music_assistant_models.enums import PlayerFeature
 
-from music_assistant.constants import PlaybackQuality
+from music_assistant.constants import PlaybackMethod, PlaybackQuality
 from music_assistant.providers.dlna.player import DLNAPlayer
 
 
@@ -82,3 +83,31 @@ def test_a_heos_renderer_needs_a_ready_next_file(manufacturer: str | None, expec
     player.device = MagicMock(manufacturer=manufacturer)
 
     assert player.requires_ready_next_file is expected
+
+
+@pytest.mark.parametrize(
+    ("manufacturer", "method", "delay"),
+    [
+        ("Marantz", PlaybackMethod.TRACK_BY_TRACK, 0),
+        ("Denon", PlaybackMethod.TRACK_BY_TRACK, 0),
+        ("Linkplay Technology Inc.", PlaybackMethod.PLAYER_QUEUE, None),
+        (None, PlaybackMethod.PLAYER_QUEUE, None),
+    ],
+)
+def test_a_heos_renderer_plays_track_by_track_by_default(
+    manufacturer: str | None, method: PlaybackMethod, delay: float | None
+) -> None:
+    """A Denon or Marantz renderer shows the length only of a track that is started on it."""
+    player = DLNAPlayer.__new__(DLNAPlayer)
+    player._cache = {}
+    player._attr_supported_features = {
+        PlayerFeature.PLAY_MEDIA,
+        PlayerFeature.ENQUEUE,
+        PlayerFeature.GAPLESS_PLAYBACK,
+    }
+    player.device = MagicMock(manufacturer=manufacturer)
+
+    assert player.default_playback_method is method
+    # the user can still pick the player queue, which plays without a gap
+    assert PlaybackMethod.PLAYER_QUEUE in player.playback_methods
+    assert player.track_by_track_advance_delay == delay
