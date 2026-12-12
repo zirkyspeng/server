@@ -196,6 +196,50 @@ async def test_a_protocol_can_shorten_the_wait_of_track_by_track() -> None:
     rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
 
 
+def _waits_for_its_queue_at_once() -> Any:
+    """Return a player that plays track by track and is started at once at the end of a track."""
+    protocol = player_kinds.track_by_track()
+    protocol._attr_track_by_track_advance_delay = 0
+    return protocol
+
+
+@pytest.mark.parametrize(
+    ("protocol", "state", "served", "has_next", "at_once"),
+    [
+        (_waits_for_its_queue_at_once, PlaybackState.PLAYING, True, True, True),
+        (player_kinds.track_by_track, PlaybackState.PLAYING, True, True, False),
+        (_player_queue_with_a_net, PlaybackState.PLAYING, True, True, False),
+        (_waits_for_its_queue_at_once, PlaybackState.PLAYING, False, True, False),
+        (_waits_for_its_queue_at_once, PlaybackState.IDLE, True, True, False),
+        (_waits_for_its_queue_at_once, PlaybackState.PLAYING, True, False, False),
+    ],
+    ids=[
+        "started at once",
+        "track by track with a wait",
+        "queued on the player",
+        "audio still to send",
+        "queue does not play",
+        "last item",
+    ],
+)
+def test_only_the_end_of_an_item_on_a_player_that_is_started_at_once_skips_the_wait(
+    protocol: Callable[[], Any],
+    state: PlaybackState,
+    served: bool,
+    has_next: bool,
+    at_once: bool,
+) -> None:
+    """The stop of such a player reaches its queue without the wait for a burst of updates."""
+    rig = _Rig(protocol())
+    rig.queue.state = state
+    rig.served_to_end.return_value = served
+    if not has_next:
+        rig.queue.next_item = None
+
+    assert rig.ctrl.starts_next_item_at_once(QUEUE_ID) is at_once
+    assert rig.ctrl.starts_next_item_at_once("unknown") is False
+
+
 async def test_a_player_without_a_next_track_set_to_track_by_track_gets_the_next_item() -> None:
     """A player that takes no next track plays track by track, the queue starting each next item."""
     rig = _Rig(player_kinds.no_next_track(PlaybackMethod.TRACK_BY_TRACK))

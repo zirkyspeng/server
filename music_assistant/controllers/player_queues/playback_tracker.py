@@ -108,6 +108,29 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
             return reported == queue_id
         return queue_data.queue.state == PlaybackState.PLAYING
 
+    def starts_next_item_at_once(self, queue_id: str) -> bool:
+        """
+        Return whether the player of a queue that stops now gets its next item without a wait.
+
+        That is a player whose queue starts each item on it (see `track_by_track_advance_delay`)
+        and that was sent all of the audio of the item it plays.
+
+        :param queue_id: The queue of the player.
+        """
+        if (queue_data := self._queue_data.get(queue_id)) is None:
+            return False
+        queue = queue_data.queue
+        item = queue.current_item
+        session_id = queue_data.played_session_id
+        return (
+            queue.state == PlaybackState.PLAYING
+            and item is not None
+            and queue.next_item is not None
+            and session_id is not None
+            and self._end_of_item_advance_delay(queue) == 0
+            and self.mass.streams.served_to_end(queue_id, session_id, item.queue_item_id)
+        )
+
     def _update_current_index_from_player(self, queue: PlayerQueue, player: Player) -> bool:
         """
         Update the current item/index/elapsed time on the queue from the player state.

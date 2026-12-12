@@ -285,7 +285,9 @@ leader for a sync group; a sync group without a leader is left as it is):
   queue starts it, after `TRACK_BY_TRACK_ADVANCE_DELAY`: a command given at that moment (a skip, a
   stop) gets the player first. A protocol can ask for another wait
   (`PlayerProtocol.track_by_track_advance_delay`; a Denon or Marantz renderer over DLNA is started
-  at once, for a shorter gap between its tracks). A protocol whose player asks for each next item itself
+  at once, for a shorter gap between its tracks: its stop at the end of an item it was sent all
+  the audio of also reaches the queue without the half second the players controller otherwise
+  waits for a burst of updates, see `starts_next_item_at_once`). A protocol whose player asks for each next item itself
   (`PlayerProtocol.requests_next_item`, such as the MSX bridge) is left alone. Every protocol
   offers this method (`PlayerProtocol.playback_methods`) unless it leaves it out: one that gets a
   queue as one stream pushed to it (AirPlay, Sendspin, Snapcast, a universal group), and one that

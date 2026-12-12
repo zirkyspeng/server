@@ -168,8 +168,15 @@ class StateUpdatesMixin(_PlayerControllerBase):
             )
 
         # signal update to the playerqueue
+        queue_update_delay = QUEUE_UPDATE_DEBOUNCE
+        if (
+            player.playback_state == PlaybackState.IDLE
+            and self.mass.player_queues.starts_next_item_at_once(player_id)
+        ):
+            # stopped at the end of an item, to wait for its queue to start the next one
+            queue_update_delay = 0
         self.mass.call_later(
-            QUEUE_UPDATE_DEBOUNCE,
+            queue_update_delay,
             self.mass.player_queues.on_player_update,
             player,
             changed_values,

@@ -20,7 +20,6 @@ from music_assistant_models.errors import PlayerUnavailableError
 from music_assistant_models.player import PlayerSource
 
 from music_assistant.constants import VERBOSE_LOG_LEVEL, PlaybackMethod, PlaybackQuality
-from music_assistant.helpers.player import served_duration
 from music_assistant.helpers.upnp import create_didl_metadata
 from music_assistant.models.player import DeviceInfo, Player
 from music_assistant.models.player_protocol import PlayerProtocol
@@ -30,9 +29,6 @@ from .constants import (
     FILE_START_CHECK_INTERVAL,
     FILE_START_CHECK_TIMEOUT,
     PLAYER_CONFIG_ENTRIES,
-    TRACK_END_READ_INTERVAL,
-    TRACK_END_READ_LEAD,
-    TRACK_END_READ_OVERRUN,
 )
 
 if TYPE_CHECKING:
@@ -348,7 +344,6 @@ class DLNAPlayer(PlayerProtocol):
         """Send STOP command to given player."""
         assert self.device is not None  # for type checking
         self._cancel_file_start_check()
-        self._cancel_track_end_watch()
         if self.device.can_stop:
             await self.device.async_stop()
         else:
@@ -369,7 +364,6 @@ class DLNAPlayer(PlayerProtocol):
         """Handle PLAY MEDIA on given player."""
         assert self.device is not None  # for type checking
         self._cancel_file_start_check()
-        self._cancel_track_end_watch()
         # always clear queue (by sending stop) first. A Denon or Marantz renderer that
         # stopped at the end of its track has nothing to clear: its next track starts sooner
         if self.device.can_stop and not (
@@ -408,18 +402,6 @@ class DLNAPlayer(PlayerProtocol):
         if serves_as_file and self._runs_linkplay_firmware():
             self._file_start_check = self.mass.create_task(
                 self._check_file_start(url, title, didl_metadata, sent_at)
-            )
-        duration = served_duration(media, url)
-        if (
-            serves_as_file
-            and duration
-            and self._runs_heos_firmware()
-            and self.playback_method is PlaybackMethod.TRACK_BY_TRACK
-        ):
-            self.mass.create_task(
-                self._watch_track_end(url, duration),
-                task_id=f"dlna_track_end_{self.protocol_id}",
-                abort_existing=True,
             )
         self.update_state()
 
@@ -573,7 +555,6 @@ class DLNAPlayer(PlayerProtocol):
         """Handle logic when the protocol is detached from its player."""
         await super().on_detach()
         self._cancel_file_start_check()
-        self._cancel_track_end_watch()
         await self._device_disconnect()
 
     async def _device_connect(self) -> None:
@@ -1022,49 +1003,6 @@ class DLNAPlayer(PlayerProtocol):
             self.logger.debug("%s did not clear its next track: %s", self.display_name, err)
             return
         self._holds_next_media = False
-
-    async def _watch_track_end(self, url: str, duration: float) -> None:
-        """
-        Report the stop of the renderer at the end of its track as soon as it stopped.
-
-        :param url: The URL of the track the renderer plays.
-        :param duration: The length of the track in seconds.
-        """
-        while (device := self.device) is not None:
-            if (
-                self._attr_current_media is None
-                or self._attr_current_media.uri != url
-                or self._attr_playback_state == PlaybackState.IDLE
-            ):
-                # another track, or stopped before its end
-                return
-            position = self.corrected_elapsed_time
-            if self._attr_playback_state != PlaybackState.PLAYING or position is None:
-                await asyncio.sleep(1)
-                continue
-            remaining = duration - position
-            if remaining < -TRACK_END_READ_OVERRUN:
-                return
-            if remaining > TRACK_END_READ_LEAD:
-                # a seek or a pause moves the end: looked at again before long
-                await asyncio.sleep(min(remaining - TRACK_END_READ_LEAD, 2))
-                continue
-            try:
-                await device._async_poll_state_variables("AVT", ["GetTransportInfo"], InstanceID=0)
-            except UpnpError as err:
-                self.logger.debug("%s did not report its state: %s", self.display_name, err)
-                return
-            if device.transport_state in (
-                TransportState.STOPPED,
-                TransportState.NO_MEDIA_PRESENT,
-            ):
-                await self._update_player()
-                return
-            await asyncio.sleep(TRACK_END_READ_INTERVAL)
-
-    def _cancel_track_end_watch(self) -> None:
-        """Call off the reads of the state of the renderer around the end of its track."""
-        self.mass.cancel_task(f"dlna_track_end_{self.protocol_id}")
 
     async def _check_file_start(self, url: str, title: str, metadata: str, sent_at: float) -> None:
         """
