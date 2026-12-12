@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 from aiohttp import web
@@ -12,6 +13,7 @@ from music_assistant_models.media_items import AudioFormat
 from music_assistant.constants import DLNA_CONTENT_FEATURES_FILE
 from music_assistant.controllers.streams.file_stream import FileStream
 from music_assistant.helpers import flac_verbatim
+from music_assistant.helpers.ffmpeg import check_ffmpeg_version
 from music_assistant.helpers.flac_verbatim import BLOCK_SIZE, VerbatimPacker
 from tests.controllers.streams.route_rig import (
     BYTES_PER_SECOND,
@@ -23,6 +25,7 @@ from tests.controllers.streams.route_rig import (
     make_tone,
     passthrough_encoding,
 )
+from tests.helpers.test_flac_verbatim import decode_verbatim_flac
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -229,3 +232,30 @@ def test_a_wav_file_has_no_frames_to_pack() -> None:
     wav = AudioFormat(content_type=ContentType.WAV, sample_rate=44100, bit_depth=16)
 
     assert FileStream(PCM_16, wav, 10 * RATE, 0).frame_cut(5000) is None
+
+
+async def test_parts_of_a_real_encode_join_into_the_file_of_one_download() -> None:
+    """The same offset gives the same bytes from every request, and the file decodes to the track."""
+    await check_ffmpeg_version()
+    pcm = make_tone(20)
+    kept, ahead = 300_000, 2_000_000
+
+    async def _rig() -> SingleItemRig:
+        rig = SingleItemRig(pcm, duration=20, output_format=FLAC_16)
+        rig.player.fetches_flac_files = True
+        await rig.decode()
+        return rig
+
+    # the pace is not what this is about, and would make the test last as long as the track
+    with patch(
+        "music_assistant.controllers.streams.controller.output_pacing_args", return_value=[]
+    ):
+        resp, download = await (await _rig()).fetch()
+        seeking = await _rig()
+        _, start = await seeking.fetch(wanted=kept)
+        _, seek_ahead = await seeking.fetch(f"bytes={ahead}-")
+        _, between = await seeking.fetch(f"bytes={kept}-", wanted=ahead - kept)
+
+    assert resp.content_length == len(download)
+    assert start + between + seek_ahead == download
+    assert decode_verbatim_flac(download, FLAC_16) == (20 * RATE, pcm)

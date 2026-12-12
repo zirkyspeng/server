@@ -40,7 +40,7 @@ def _pack(audio_format: AudioFormat, pcm: bytes, samples: int, chunk_size: int =
     return flac_verbatim.create_header(audio_format, samples) + body + packer.finish()
 
 
-def _decode(data: bytes, audio_format: AudioFormat) -> tuple[int, bytes]:
+def decode_verbatim_flac(data: bytes, audio_format: AudioFormat) -> tuple[int, bytes]:
     """
     Read a file of verbatim frames back.
 
@@ -111,7 +111,7 @@ def test_a_file_holds_its_audio_as_it_is(audio_format: AudioFormat, samples: int
     data = _pack(audio_format, pcm, samples)
 
     assert len(data) == flac_verbatim.file_size(audio_format, samples)
-    assert _decode(data, audio_format) == (samples, pcm)
+    assert decode_verbatim_flac(data, audio_format) == (samples, pcm)
 
 
 def test_a_file_without_audio_is_its_header() -> None:
@@ -156,7 +156,7 @@ def test_audio_past_the_declared_length_is_dropped() -> None:
     data = _pack(CD, pcm, samples)
 
     assert len(data) == flac_verbatim.file_size(CD, samples)
-    assert _decode(data, CD) == (samples, pcm[: samples * _block_align(CD)])
+    assert decode_verbatim_flac(data, CD) == (samples, pcm[: samples * _block_align(CD)])
 
 
 def test_audio_that_ends_within_a_frame_is_filled_up_to_the_end_of_that_frame() -> None:
@@ -168,7 +168,7 @@ def test_audio_that_ends_within_a_frame_is_filled_up_to_the_end_of_that_frame() 
     frames = packer.pack(pcm) + packer.finish()
 
     assert len(frames) == flac_verbatim.frame_offset(2, CD) - HEADER_SIZE
-    _, decoded = _decode(flac_verbatim.create_header(CD, samples) + frames, CD)
+    _, decoded = decode_verbatim_flac(flac_verbatim.create_header(CD, samples) + frames, CD)
     assert decoded == pcm + bytes((BLOCK_SIZE - 10) * _block_align(CD))
     assert packer.finish() == b""
 
@@ -181,7 +181,7 @@ def test_audio_that_ends_within_the_last_frame_is_filled_up_to_the_declared_leng
     data = _pack(CD, pcm, samples)
 
     assert len(data) == flac_verbatim.file_size(CD, samples)
-    assert _decode(data, CD) == (samples, pcm + bytes(490 * _block_align(CD)))
+    assert decode_verbatim_flac(data, CD) == (samples, pcm + bytes(490 * _block_align(CD)))
 
 
 def test_a_frame_of_silence_is_the_frame_of_silent_audio() -> None:
