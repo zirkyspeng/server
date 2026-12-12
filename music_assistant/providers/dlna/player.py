@@ -139,6 +139,14 @@ class DLNAPlayer(PlayerProtocol):
         return self._runs_heos_firmware()
 
     @property
+    def requires_ready_next_file(self) -> bool:
+        """Return whether the renderer gives up on a next file that stays without audio."""
+        # A Denon or Marantz (HEOS) renderer fetches its next track as soon as it is set. It
+        # drops a fetch that stays without audio for the length of a track, does not fetch
+        # again, and stops with "Could not decode the audio stream" when the track ends.
+        return self._runs_heos_firmware()
+
+    @property
     def default_playback_quality(self) -> PlaybackQuality:
         """Return the playback quality level to use when the user picked none."""
         return PlaybackQuality.LOSSLESS_UNCOMPRESSED

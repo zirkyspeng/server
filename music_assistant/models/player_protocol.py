@@ -382,6 +382,19 @@ class PlayerProtocol(ABC):
         return False
 
     @property
+    def requires_ready_next_file(self) -> bool:
+        """
+        Return if the player gives up on a next file that stays without audio.
+
+        A player that is handed its next track fetches it right away, long before it plays it.
+        On a music service that allows a single stream, the audio of that track only starts to
+        arrive once the source of the playing track is done. Set this for a player that does
+        not wait that long and then has nothing to play when the playing track ends: it is
+        handed its next track only once the audio of that track can arrive.
+        """
+        return False
+
+    @property
     def requires_content_length(self) -> bool:
         """
         Return if the player needs a Content-Length on a stream whose length is not known.

@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from music_assistant_models.player_queue import PlayerQueue
     from music_assistant_models.queue_item import QueueItem
 
+    from music_assistant.models.music_provider import MusicProvider
+
 
 class StreamFeederMixin(_PlayerQueuesBase):
     """Feed the player's stream: enqueue the next item, preload/prepare its audio."""
@@ -145,6 +147,9 @@ class StreamFeederMixin(_PlayerQueuesBase):
         if queue_data.last_served_item_id != item_id:
             return
         self.prepare_next_audio_buffer(queue_id, item_id)
+        # a player that was not handed its next track while this source held the only
+        # stream slot of its provider gets that track now
+        self.update_next_item_on_player(queue_id)
 
     def update_next_item_on_player(self, queue_id: str, force: bool = False) -> None:
         """
@@ -223,6 +228,17 @@ class StreamFeederMixin(_PlayerQueuesBase):
             ):
                 # a repeat plays the item over from the start, not from where this pass started
                 await self._load_item(next_item)
+
+            if holder := self._next_item_source_holder(queue_id, current_item, next_item):
+                # track_fully_buffered hands the track over once that source is done
+                self.logger.debug(
+                    "Not enqueuing next track %s on queue %s yet: "
+                    "the playing track holds the only %s source slot",
+                    next_item.name,
+                    queue.display_name,
+                    holder.name,
+                )
+                return
 
             await self.mass.players.enqueue_next_media(
                 player_id=queue_id,
@@ -317,6 +333,32 @@ class StreamFeederMixin(_PlayerQueuesBase):
             task_name=task_id,
             abort_existing=True,
         )
+
+    def _next_item_source_holder(
+        self, queue_id: str, current_item: QueueItem, next_item: QueueItem
+    ) -> MusicProvider | None:
+        """
+        Return the provider whose only stream slot keeps the audio of the next item from arriving.
+
+        That is None for a player that waits for the audio of a next track it was handed, and
+        for a next track that needs no new source.
+
+        :param queue_id: The queue.
+        :param current_item: The item the player is playing.
+        :param next_item: The item that is about to be handed to the player.
+        """
+        protocol = self.get_playback_protocol(queue_id)
+        if protocol is None or not protocol.requires_ready_next_file:
+            return None
+        if next_item.queue_item_id == current_item.queue_item_id:
+            return None
+        if (
+            (streamdetails := next_item.streamdetails) is not None
+            and (buffer := streamdetails.buffer) is not None
+            and buffer.is_valid()
+        ):
+            return None
+        return self._single_source_slot_holder(current_item, next_item)
 
     def _hands_over_next_item(self, queue: PlayerQueue) -> bool:
         """

@@ -49,3 +49,15 @@ def test_a_renderer_without_a_device_needs_no_complete_files() -> None:
     player.device = None
 
     assert player.requires_complete_files is False
+
+
+@pytest.mark.parametrize(
+    ("manufacturer", "expected"),
+    [("Marantz", True), ("Denon", True), ("Linkplay Technology Inc.", False), (None, False)],
+)
+def test_a_heos_renderer_needs_a_ready_next_file(manufacturer: str | None, expected: bool) -> None:
+    """A Denon or Marantz renderer gives up on a next track that stays without audio."""
+    player = DLNAPlayer.__new__(DLNAPlayer)
+    player.device = MagicMock(manufacturer=manufacturer)
+
+    assert player.requires_ready_next_file is expected

@@ -88,7 +88,10 @@ def no_next_track(stored: PlaybackMethod | None = None) -> Any:
 
 def dlna_renderer() -> Any:
     """Return a DLNA renderer that lists the action to set its next track."""
-    return _protocol(DLNAPlayer, GAPLESS_QUEUE_FEATURES)
+    renderer = _protocol(DLNAPlayer, GAPLESS_QUEUE_FEATURES)
+    # not connected: nothing tells which firmware it runs
+    renderer.device = None
+    return renderer
 
 
 def asks_for_its_next_track() -> Any:

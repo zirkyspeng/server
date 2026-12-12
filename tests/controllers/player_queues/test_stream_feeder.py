@@ -903,6 +903,7 @@ def _fully_buffered_controller(
     controller._queue_data["queue-1"].last_served_item_id = served
     prepare = MagicMock()
     controller.prepare_next_audio_buffer = prepare  # type: ignore[method-assign]
+    controller.update_next_item_on_player = MagicMock()  # type: ignore[method-assign]
     return controller, prepare
 
 
