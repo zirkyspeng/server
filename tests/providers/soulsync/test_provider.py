@@ -16,14 +16,15 @@ from music_assistant_models.media_items import (
     ProviderMapping,
     Track,
 )
+from music_assistant_models.unique_list import UniqueList
 
 from music_assistant.helpers.api import APICommandHandler, parse_arguments
 from music_assistant.providers.soulsync import (
     CONF_SKIP_LOCAL,
     SoulSyncProvider,
-    _describe,
     _track_payload,
 )
+from music_assistant.providers.soulsync import _describe as describe_item
 from music_assistant.providers.soulsync.client import (
     BACKGROUND_REQUESTS_PER_MINUTE,
     SoulSyncClient,
@@ -47,14 +48,16 @@ def _album(domain: str = "tidal", item_id: str = "100", **kwargs: Any) -> Album:
         item_id=item_id,
         provider=f"{domain}--abc",
         name=kwargs.pop("name", "Abbey Road"),
-        artists=[
-            Artist(
-                item_id="1",
-                provider=f"{domain}--abc",
-                name="The Beatles",
-                provider_mappings={_mapping(domain, "1")},
-            )
-        ],
+        artists=UniqueList(
+            [
+                Artist(
+                    item_id="1",
+                    provider=f"{domain}--abc",
+                    name="The Beatles",
+                    provider_mappings={_mapping(domain, "1")},
+                )
+            ]
+        ),
         provider_mappings={_mapping(domain, item_id)},
         **kwargs,
     )
@@ -65,14 +68,16 @@ def _track(domain: str = "tidal", item_id: str = "200", **kwargs: Any) -> Track:
         item_id=item_id,
         provider=f"{domain}--abc",
         name=kwargs.pop("name", "Come Together"),
-        artists=[
-            Artist(
-                item_id="1",
-                provider=f"{domain}--abc",
-                name="The Beatles",
-                provider_mappings={_mapping(domain, "1")},
-            )
-        ],
+        artists=UniqueList(
+            [
+                Artist(
+                    item_id="1",
+                    provider=f"{domain}--abc",
+                    name="The Beatles",
+                    provider_mappings={_mapping(domain, "1")},
+                )
+            ]
+        ),
         provider_mappings={_mapping(domain, item_id)},
         duration=259,
         track_number=1,
@@ -105,7 +110,12 @@ def _library() -> LibraryIndex:
     return index
 
 
-def _create_provider() -> SoulSyncProvider:
+def _describe(item: Track | Album | Artist | ItemMapping, detail: bool = False) -> dict[str, Any]:
+    return dict(describe_item(item, detail=detail))
+
+
+def _create_provider() -> Any:
+    provider: Any
     with patch.object(SoulSyncProvider, "__init__", lambda *_a, **_kw: None):
         provider = SoulSyncProvider.__new__(SoulSyncProvider)
     provider.config = MagicMock()
@@ -148,9 +158,15 @@ def test_library_index_finds_albums_and_tracks() -> None:
     index = _library()
     assert index.find_albums("Abbey Road", ["The Beatles"], [])[0]["id"] == 10
     assert not index.find_albums("Abbey Road", ["Muse"], [])
-    assert index.find_track("Come Together", ["The Beatles"], [])["id"] == 1000
-    assert index.find_track("Unknown", ["The Beatles"], [("isrc", "gbx1")])["id"] == 1001
-    assert index.find_artist(["Someone"], [("spotify", "sp-beatles")])["id"] == 1
+    track = index.find_track("Come Together", ["The Beatles"], [])
+    assert track is not None
+    assert track["id"] == 1000
+    track = index.find_track("Unknown", ["The Beatles"], [("isrc", "gbx1")])
+    assert track is not None
+    assert track["id"] == 1001
+    artist = index.find_artist(["Someone"], [("spotify", "sp-beatles")])
+    assert artist is not None
+    assert artist["id"] == 1
     assert index.local_track_count(index.find_albums("Abbey Road", ["The Beatles"], [])) == 2
     # replacing an album's tracks drops the old ones from the title index
     index.set_album_tracks(10, [])
@@ -187,14 +203,16 @@ def test_track_payload_uses_metadata_source_ids() -> None:
         year=1969,
         album_type=AlbumType.ALBUM,
     )
-    album.metadata.images = [
-        MediaItemImage(
-            type=ImageType.THUMB,
-            path="https://img/abbey.jpg",
-            provider="spotify",
-            remotely_accessible=True,
-        )
-    ]
+    album.metadata.images = UniqueList(
+        [
+            MediaItemImage(
+                type=ImageType.THUMB,
+                path="https://img/abbey.jpg",
+                provider="spotify",
+                remotely_accessible=True,
+            )
+        ]
+    )
     track = _track("spotify", "sp-track", album=album)
     track.external_ids = {(ExternalID.ISRC, "GBAYE0601690")}
     payload = _track_payload(track, album, "spotify", total_tracks=17)
@@ -247,7 +265,7 @@ async def test_status_reports_local_and_wanted_items() -> None:
 async def test_status_reports_partial_album_on_detail() -> None:
     """An album page compares the local track count with the album's tracklist."""
     provider = _create_provider()
-    provider._album_track_total = AsyncMock(return_value=17)  # type: ignore[method-assign]
+    provider._album_track_total = AsyncMock(return_value=17)
     album = _describe(_album(), detail=True)
     status = (await provider.get_status([album]))[album["uri"]]
     assert status["state"] == "partial"
@@ -296,7 +314,7 @@ def test_api_commands_parse_frontend_payloads() -> None:
     provider = _create_provider()
     status_handler = APICommandHandler.parse("soulsync/status", provider.get_status)
     add_handler = APICommandHandler.parse("soulsync/add", provider.add_item)
-    descriptor = dict(_describe(_track()))
+    descriptor = _describe(_track())
     parsed = parse_arguments(
         status_handler.signature, status_handler.type_hints, {"items": [descriptor]}
     )
@@ -310,7 +328,7 @@ def test_api_commands_parse_frontend_payloads() -> None:
 async def test_grid_status_does_not_load_album_tracklists() -> None:
     """Only the item details page pays for the album tracklist lookup."""
     provider = _create_provider()
-    provider._album_track_total = AsyncMock(return_value=17)  # type: ignore[method-assign]
+    provider._album_track_total = AsyncMock(return_value=17)
     album = _describe(_album())
     album["uri"] = "library://album/5"
     status = (await provider.get_status([album]))[album["uri"]]
