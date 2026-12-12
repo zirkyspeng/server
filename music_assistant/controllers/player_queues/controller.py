@@ -3367,6 +3367,7 @@ class PlayerQueuesController(
             target_player = self.mass.players.get_player(queue_id)
             if target_player is None:
                 raise PlayerUnavailableError(f"Player {queue_id} is not available")
+            await self._stop_before_new_start(queue_id, queue_data)
             session_id = self._open_session(queue_id, queue_data)
             # handle resume point of audiobook(chapter) or podcast(episode)
             if seek_position is None:
@@ -3471,6 +3472,29 @@ class PlayerQueuesController(
         queue_data.flow_queue_exhausted = None
         queue_data.sleep_timer_stopped_target = None
         queue_data.halted_by_command = False
+
+    async def _stop_before_new_start(self, queue_id: str, queue_data: PlayerQueueData) -> None:
+        """
+        Stop a player that asks for it before a new start ends the stream it plays.
+
+        :param queue_id: The queue that is about to start anew.
+        :param queue_data: The server-side record of that queue.
+        """
+        protocol = self.get_playback_protocol(queue_id)
+        if (
+            protocol is None
+            or not protocol.stops_before_new_start
+            or queue_data.session_id is None
+            or protocol.playback_state == PlaybackState.IDLE
+        ):
+            return
+        try:
+            await protocol.stop()
+        except MusicAssistantError as err:
+            # the start that follows stops the player itself
+            self.logger.debug(
+                "Could not stop %s before its new start: %s", queue_data.queue.display_name, err
+            )
 
     def _open_session(self, queue_id: str, queue_data: PlayerQueueData) -> str:
         """Start a new playback session of the queue and return its id."""

@@ -29,6 +29,7 @@ from .constants import (
     FILE_START_CHECK_INTERVAL,
     FILE_START_CHECK_TIMEOUT,
     PLAYER_CONFIG_ENTRIES,
+    STOP_ANSWER_HOLDS_SECONDS,
 )
 
 if TYPE_CHECKING:
@@ -118,6 +119,8 @@ class DLNAPlayer(PlayerProtocol):
         self._file_start_check: asyncio.Task[None] | None = None
         # whether the renderer may hold a next track: unknown until it was taken back once
         self._holds_next_media = True
+        # when the renderer last answered a stop that no play followed, None without one
+        self._stop_answered_at: float | None = None
 
         # Track BOOTID in SSDP advertisements for device changes
         self.bootid: int | None = None
@@ -166,6 +169,13 @@ class DLNAPlayer(PlayerProtocol):
             # for a track that is started on it.
             return PlaybackMethod.TRACK_BY_TRACK
         return super().default_playback_method
+
+    @property
+    def stops_before_new_start(self) -> bool:
+        """Return whether the renderer is stopped before a new start ends what it plays."""
+        # A Denon or Marantz (HEOS) renderer that still fetches the file it plays reports
+        # "Could not decode the audio stream" when that file is cut off for the next start
+        return self._runs_heos_firmware()
 
     @property
     def track_by_track_advance_delay(self) -> float | None:
@@ -350,12 +360,14 @@ class DLNAPlayer(PlayerProtocol):
             # Some devices report stale/empty CurrentTransportActions while still
             # accepting AVTransport Stop. Force-call Stop when action exists.
             await self._force_avt_action("Stop")
+        self._stop_answered_at = time.time()
         self._schedule_state_refresh()
 
     @catch_request_errors
     async def play(self) -> None:
         """Send PLAY command to given player."""
         assert self.device is not None  # for type checking
+        self._stop_answered_at = None
         await self.device.async_play()
         self._schedule_state_refresh()
 
@@ -365,12 +377,9 @@ class DLNAPlayer(PlayerProtocol):
         assert self.device is not None  # for type checking
         self._cancel_file_start_check()
         # always clear queue (by sending stop) first. A Denon or Marantz renderer that
-        # stopped at the end of its track has nothing to clear: its next track starts sooner
-        if self.device.can_stop and not (
-            self._runs_heos_firmware()
-            and self.device.transport_state
-            in (TransportState.STOPPED, TransportState.NO_MEDIA_PRESENT)
-        ):
+        # stopped at the end of its track, or that was just told to stop, has nothing to
+        # clear: its next track starts sooner
+        if self.device.can_stop and not (self._runs_heos_firmware() and self._has_stopped()):
             await self.stop()
         # a state read back from before the renderer plays would show it idle while it starts
         self._cancel_state_refresh()
@@ -395,6 +404,7 @@ class DLNAPlayer(PlayerProtocol):
         try:
             await self.device.async_set_transport_uri(url, title, didl_metadata)
             await self.device.async_wait_for_can_play(10)
+            self._stop_answered_at = None
             await self.device.async_play()
         except Exception:
             self._attr_playback_state = prev_state
@@ -726,6 +736,20 @@ class DLNAPlayer(PlayerProtocol):
         return not any(
             "RaumfeldGenerator" in service.service_type
             for service in self.device.profile_device.root_device.all_services
+        )
+
+    def _has_stopped(self) -> bool:
+        """Return whether the renderer reports that it stopped, or just answered a stop."""
+        assert self.device is not None  # for type checking
+        if self.device.transport_state in (
+            TransportState.STOPPED,
+            TransportState.NO_MEDIA_PRESENT,
+        ):
+            return True
+        # the event with its new state can still be on its way
+        return (
+            self._stop_answered_at is not None
+            and time.time() - self._stop_answered_at < STOP_ANSWER_HOLDS_SECONDS
         )
 
     def _runs_heos_firmware(self) -> bool:

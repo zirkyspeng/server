@@ -381,6 +381,7 @@ The traits are properties of a player's protocol (`PlayerProtocol`, `Delivery` a
 | `requires_content_length` | A length it never reaches on every stream that has none of its own | Bluesound, Samsung WAM and Yandex Station |
 | `requires_complete_files` | A file that keeps its declared size when its audio ends short | Cast devices, and Bluesound players, Samsung WAM speakers and Denon and Marantz (HEOS) renderers on DLNA, which drop the audio they hold when a body ends short |
 | `requires_ready_next_file` | Its next track only once the audio of that track can arrive, on a music service that allows a single stream | Denon and Marantz (HEOS) renderers on DLNA, which give up on a next file that stays without audio |
+| `stops_before_new_start` | A stop before a new start of its queue ends the file it still fetches | Denon and Marantz (HEOS) renderers on DLNA, which report the cut of that file as a playback error |
 | `can_seek_in_file` | A seek by Music Assistant in a file or an HLS stream goes to the player's own seek | WiiM devices; Sonos S2 speakers, DLNA renderers, Bluesound players and Google Cast devices that are not a group, while the device reports it can seek |
 | `on_file_requested_again` | Its state read back from the device after it resumed or seeked by itself in a file | DLNA renderers, WiiM devices, Sonos S1 speakers, Raumfeld rooms and Bluesound players |
 | `shows_stream_titles` | The titles of a radio station inside its stream (see [Titles in the Stream](#titles-in-the-stream)) | Sonos S2 speakers |

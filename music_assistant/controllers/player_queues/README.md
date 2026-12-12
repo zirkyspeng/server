@@ -364,6 +364,11 @@ that is not found is marked unavailable. A provider at its stream limit or askin
 and a radio station that refuses the stream, fail the start instead, as the item itself is
 playable.
 
+A start opens a new stream session, which ends what the session before it still sends to the
+player. A player that reports the cut of the file it still fetches as an error
+(`PlayerProtocol.stops_before_new_start`, a Denon or Marantz renderer over DLNA) is told to stop
+before that, while it plays or is paused in a session of the queue.
+
 Buffers and crossfade data are released when the queue stops or is cleared, or its player refuses
 a start; what the queue moves away from while it plays goes when it leaves the queue's scope
 (below). Every buffer records the session that claimed it, and a stop leaves alone only what the

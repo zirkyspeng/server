@@ -9,6 +9,7 @@ import pytest
 from async_upnp_client.profiles.dlna import TransportState
 
 from music_assistant.models.player import PlayerMedia
+from music_assistant.providers.dlna.constants import STOP_ANSWER_HOLDS_SECONDS
 from music_assistant.providers.dlna.player import DLNAPlayer
 from tests.common import MockProvider
 
@@ -80,6 +81,60 @@ async def test_a_stopped_heos_renderer_gets_its_track_without_a_stop_first(
 
     assert device.async_stop.await_count == (1 if stops else 0)
     device.async_play.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("manufacturer", "seconds_since_stop", "stops_again"),
+    [
+        ("Marantz", 0.1, False),
+        ("Marantz", STOP_ANSWER_HOLDS_SECONDS + 1, True),
+        ("Linkplay Technology Inc.", 0.1, True),
+    ],
+)
+async def test_a_heos_renderer_that_just_answered_a_stop_gets_its_track_without_another(
+    manufacturer: str, seconds_since_stop: float, stops_again: bool
+) -> None:
+    """The event with the new state of a renderer that was just stopped can still be on its way."""
+    player, device = _player(manufacturer)
+    device.transport_state = TransportState.PLAYING
+    clock = 1000.0
+
+    with (
+        patch.object(DLNAPlayer, "update_state"),
+        patch("music_assistant.providers.dlna.player.time.time", lambda: clock),
+    ):
+        await player.stop()
+        clock += seconds_since_stop
+        await player.play_media(_media())
+
+    assert device.async_stop.await_count == (2 if stops_again else 1)
+    device.async_play.assert_awaited_once()
+
+
+async def test_a_stop_before_a_play_says_nothing_about_a_renderer_that_plays_again() -> None:
+    """A renderer that was told to play after its stop is cleared again before its next track."""
+    player, device = _player()
+    device.transport_state = TransportState.PLAYING
+
+    with patch.object(DLNAPlayer, "update_state"):
+        await player.stop()
+        await player.play()
+        await player.play_media(_media())
+
+    assert device.async_stop.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("manufacturer", "asks_for_a_stop"),
+    [("Marantz", True), ("Denon", True), ("Linkplay Technology Inc.", False)],
+)
+def test_only_a_heos_renderer_is_stopped_before_a_new_start(
+    manufacturer: str, asks_for_a_stop: bool
+) -> None:
+    """A Denon or Marantz renderer reports the cut of the file it still fetches as an error."""
+    player, _ = _player(manufacturer)
+
+    assert player.stops_before_new_start is asks_for_a_stop
 
 
 async def test_a_next_track_is_only_taken_back_from_a_renderer_that_may_hold_one() -> None:

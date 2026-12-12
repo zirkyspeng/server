@@ -14,6 +14,9 @@ COMMAND_REFRESH_DELAYS = (1, 5)
 FILE_START_CHECK_INTERVAL = 0.2
 FILE_START_CHECK_TIMEOUT = 5
 
+# how long a stop that a renderer answered stands for its state, which its event brings later
+STOP_ANSWER_HOLDS_SECONDS = 5
+
 PLAYER_CONFIG_ENTRIES = [
     create_sample_rates_config_entry(max_sample_rate=192000, max_bit_depth=24),
     # Replace Pause with Stop for legacy audiophile gear that does not support pause on unseekable streams (e.g., radio or chunked HTTP).

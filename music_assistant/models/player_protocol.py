@@ -397,6 +397,17 @@ class PlayerProtocol(ABC):
         return False
 
     @property
+    def stops_before_new_start(self) -> bool:
+        """
+        Return if the player has to be stopped before a new start ends the stream it plays.
+
+        A new start of a queue ends the answers to what the player fetched before it. Set
+        this for a player that still fetches the file it plays (see `fetches_files`) and
+        reports an error when that file is cut off: it is told to stop first.
+        """
+        return False
+
+    @property
     def requires_ready_next_file(self) -> bool:
         """
         Return if the player gives up on a next file that stays without audio.
