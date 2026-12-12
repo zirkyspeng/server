@@ -22,6 +22,7 @@ from music_assistant.controllers.streams.constants import LOSSY_SOURCE_CODECS
 from music_assistant.controllers.streams.file_stream import (
     FILE_CODECS,
     FILE_MEDIA_TYPES,
+    VERBATIM_FILE_CODEC,
     declared_frames,
     fits_in_file,
 )
@@ -42,11 +43,28 @@ if TYPE_CHECKING:
     from music_assistant.models.player_protocol import PlayerProtocol
 
 
-# the codecs a queue item can be handed to a player in, as a file and as an HLS stream
-_DELIVERY_CODECS: dict[Delivery, tuple[ContentType, ...]] = {
-    Delivery.FILE: FILE_CODECS,
-    Delivery.HLS: HLS_CODECS,
-}
+def file_codecs_of(player: PlayerProtocol) -> tuple[ContentType, ...]:
+    """
+    Return the codecs a queue item can be handed to a player in as a file.
+
+    :param player: The player that fetches the file.
+    """
+    if player.fetches_flac_files:
+        return (*FILE_CODECS, VERBATIM_FILE_CODEC)
+    return FILE_CODECS
+
+
+def _delivers(player: PlayerProtocol, delivery: Delivery, codec: ContentType) -> bool:
+    """
+    Return whether a queue item can be handed to a player in a codec as a file or an HLS stream.
+
+    :param player: The player that fetches the stream.
+    :param delivery: FILE or HLS.
+    :param codec: The codec the stream is encoded in.
+    """
+    if delivery == Delivery.FILE:
+        return codec in file_codecs_of(player)
+    return codec in HLS_CODECS
 
 
 class ItemDelivery:
@@ -102,7 +120,7 @@ class ItemDelivery:
         deliveries = [
             delivery
             for delivery in player.deliveries_for(output_codec)
-            if delivery != Delivery.STREAM and output_codec in _DELIVERY_CODECS[delivery]
+            if delivery != Delivery.STREAM and _delivers(player, delivery, output_codec)
         ]
         if not deliveries or not (queue := self.mass.player_queues.get(queue_item.queue_id)):
             return Delivery.STREAM

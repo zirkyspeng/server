@@ -106,10 +106,13 @@ from music_assistant.controllers.streams.constants import (
     output_pacing_args,
     pacing_profile,
 )
-from music_assistant.controllers.streams.delivery import ItemDelivery, item_stream_mix_refusal
+from music_assistant.controllers.streams.delivery import (
+    ItemDelivery,
+    file_codecs_of,
+    item_stream_mix_refusal,
+)
 from music_assistant.controllers.streams.errors import RadioStreamRefusedError, root_cause
 from music_assistant.controllers.streams.file_stream import (
-    FILE_CODECS,
     MAX_FILL_SECONDS,
     SOURCE_LENGTH_WAIT,
     FileStream,
@@ -2332,6 +2335,7 @@ class StreamsController(CoreController):
             its start.
         """
         assert queue_item.streamdetails is not None
+        await file.load()
         if file.audio_end is not None and offset >= file.audio_end:
             # the audio ended before this part: there is none to read and encode
             for chunk in file.silence(offset):
@@ -2339,6 +2343,7 @@ class StreamsController(CoreController):
             return
         session_id = request.match_info["session_id"]
         start_ms, run_in = file.encode_start(offset)
+        frame_cut = file.frame_cut(offset)
         audio_input = self._part_audio_input(
             file,
             queue_item,
@@ -2348,23 +2353,26 @@ class StreamsController(CoreController):
             continues_play_from_start=continues_play_from_start,
         )
         # the audio that is dropped comes on top of the burst, so it costs the player none
-        burst = file.burst(offset) + run_in / file.byte_rate
+        lead_in = frame_cut.lead_in if frame_cut is not None else 0
+        burst = file.burst(offset) + (run_in + lead_in) / file.byte_rate
         position = offset - run_in
-        async with aclosing(
-            self._player_encode(
-                audio_input,
-                player,
-                file.pcm_format,
-                file.output_format,
-                queue_id=queue_item.queue_id,
-                session_id=session_id,
-                queue_item_id=queue_item.queue_item_id,
-                pacing_args=output_pacing_args(burst=burst),
-                encode_format=file.encode_format,
-                encoder_args=file.encoder_args,
-            )
-        ) as encoded:
-            async for chunk in encoded:
+        encoded = self._player_encode(
+            audio_input,
+            player,
+            file.pcm_format,
+            file.output_format,
+            queue_id=queue_item.queue_id,
+            session_id=session_id,
+            queue_item_id=queue_item.queue_item_id,
+            pacing_args=output_pacing_args(burst=burst),
+            encode_format=file.encode_format,
+            encoder_args=file.encoder_args,
+        )
+        async with (
+            aclosing(encoded),
+            aclosing(frame_cut.frames(encoded) if frame_cut is not None else encoded) as parts,
+        ):
+            async for chunk in parts:
                 position += len(chunk)
                 if position > offset:
                     yield chunk[offset - position :]
@@ -3555,7 +3563,7 @@ class StreamsController(CoreController):
         else:
             codec = ContentType.try_parse(request.match_info["fmt"])
             declares_length = (
-                codec in FILE_CODECS
+                codec in file_codecs_of(player)
                 and Delivery.FILE in player.deliveries_for(codec)
                 and self._item_delivery.delivery_choice(
                     queue_item.queue_id, queue_item.queue_item_id

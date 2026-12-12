@@ -357,6 +357,18 @@ class PlayerProtocol(ABC):
         return False
 
     @property
+    def fetches_flac_files(self) -> bool:
+        """
+        Return if the player gets FLAC as a file as well.
+
+        A player that fetches files (see `fetches_files`) gets WAV and MP3 as a file, and FLAC
+        as a stream without a length. Set this for a player that makes more of a FLAC file
+        than of a WAV file, such as one that only shows the length of a track for FLAC. Its
+        FLAC file holds the audio in uncompressed frames, so it is as large as a WAV file.
+        """
+        return False
+
+    @property
     def can_seek_in_file(self) -> bool:
         """
         Return if the player can seek in the file it plays now, by itself.

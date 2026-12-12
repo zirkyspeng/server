@@ -27,8 +27,29 @@ def test_a_renderer_needs_no_content_length() -> None:
 def test_a_renderer_defaults_to_lossless_uncompressed() -> None:
     """A renderer the user picked no playback quality for is streamed lossless, uncompressed."""
     player = DLNAPlayer.__new__(DLNAPlayer)
+    player.device = MagicMock(manufacturer="Linkplay Technology Inc.")
 
     assert player.default_playback_quality is PlaybackQuality.LOSSLESS_UNCOMPRESSED
+
+
+@pytest.mark.parametrize(
+    ("manufacturer", "expected"),
+    [("Marantz", True), ("Denon", True), ("Linkplay Technology Inc.", False), (None, False)],
+)
+def test_a_heos_renderer_gets_flac_as_a_file(manufacturer: str | None, expected: bool) -> None:
+    """A Denon or Marantz renderer shows the length of a track only for a FLAC file."""
+    player = DLNAPlayer.__new__(DLNAPlayer)
+    player.device = MagicMock(manufacturer=manufacturer)
+
+    assert player.fetches_flac_files is expected
+
+
+def test_a_heos_renderer_defaults_to_flac() -> None:
+    """A renderer that gets FLAC as a file is streamed in it unless the user picked otherwise."""
+    player = DLNAPlayer.__new__(DLNAPlayer)
+    player.device = MagicMock(manufacturer="Marantz")
+
+    assert player.default_playback_quality is PlaybackQuality.LOSSLESS_COMPRESSED
 
 
 @pytest.mark.parametrize(

@@ -3,7 +3,8 @@ A track, podcast episode or audiobook served to a player as a file.
 
 Some players are built around files: they want the length of a track up front, and they
 pause, resume and seek by asking for a part of the file. For such a player a track becomes
-a WAV or an MP3 file with a declared length. The file is virtual: every part is encoded
+a WAV or an MP3 file with a declared length, or a FLAC file for a player that makes more
+of one (see `PlayerProtocol.fetches_flac_files`). The file is virtual: every part is encoded
 while it is sent, and only the start of the file is kept in memory. A track that is mixed
 with its neighbours also keeps the audio of those mixes, see `MixedTrack`. A podcast
 episode and an audiobook are served the same way.
@@ -20,11 +21,12 @@ from typing import TYPE_CHECKING, Final
 from music_assistant_models.enums import ContentType, MediaType
 
 from music_assistant.controllers.streams.constants import ALLOWANCE_RATE, RUN_IN_SECONDS
+from music_assistant.helpers import flac_verbatim
 from music_assistant.helpers.audio import WAVE_HEADER_SIZE, create_streaming_wave_header
 from music_assistant.helpers.ffmpeg import DEFAULT_MP3_BIT_RATE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncGenerator, AsyncIterable, Iterator
 
     from aiohttp import web
     from music_assistant_models.media_items import AudioFormat
@@ -38,6 +40,16 @@ HEAD_SIZE: Final[int] = 1024 * 1024
 
 # The codecs a file can have: their size is known before the audio is encoded.
 FILE_CODECS: Final = (ContentType.WAV, ContentType.MP3)
+
+# A codec that is a file only for a player that fetches it as one (see
+# `PlayerProtocol.fetches_flac_files`). Its frames hold the audio uncompressed, as only then
+# the size of the file is known before its audio is: it is as large as a WAV file.
+VERBATIM_FILE_CODEC: Final = ContentType.FLAC
+
+# The most audio a FLAC file holds, in samples per channel: its header counts them in 36 bits.
+FLAC_MAX_SAMPLES: Final[int] = (1 << 36) - 1
+# The most bits a sample of a FLAC file has. Audio of more bits is brought down to it.
+FLAC_MAX_BIT_DEPTH: Final[int] = 24
 
 # The kinds of media a file can hold: those that have an end.
 FILE_MEDIA_TYPES: Final = (MediaType.TRACK, MediaType.PODCAST_EPISODE, MediaType.AUDIOBOOK)
@@ -151,6 +163,8 @@ def fits_in_file(frames: int, output_format: AudioFormat) -> bool:
     :param frames: Length of the audio in frames.
     :param output_format: Format of the file.
     """
+    if output_format.content_type == VERBATIM_FILE_CODEC:
+        return frames <= FLAC_MAX_SAMPLES
     if output_format.content_type != ContentType.WAV:
         return True
     data_size = frames * output_format.channels * (output_format.bit_depth // 8)
@@ -242,9 +256,42 @@ async def player_hangs_up(request: web.Request) -> bool:
     return True
 
 
+class FrameCut:
+    """The frames of a FLAC file that an encode of a part of it is packed into."""
+
+    def __init__(self, packer: flac_verbatim.VerbatimPacker, lead_in: int) -> None:
+        """
+        Initialize the cut.
+
+        :param packer: Packs the audio into frames, from the first frame of the part.
+        :param lead_in: Bytes of audio the encode delivers ahead of that frame.
+        """
+        self._packer = packer
+        self.lead_in = lead_in
+
+    async def frames(self, pcm: AsyncIterable[bytes]) -> AsyncGenerator[bytes]:
+        """
+        Yield the audio of an encode as the frames of the file.
+
+        :param pcm: The audio the encode delivers.
+        """
+        lead_in = self.lead_in
+        async for chunk in pcm:
+            audio = chunk
+            if lead_in:
+                dropped = min(lead_in, len(audio))
+                lead_in -= dropped
+                audio = audio[dropped:]
+            if audio and (frames := self._packer.pack(audio)):
+                yield frames
+        # audio that ends within a frame leaves the file whole up to the end of that frame
+        if frames := self._packer.finish():
+            yield frames
+
+
 class FileStream:
     """
-    One track as the WAV or MP3 file a player fetches.
+    One track as the WAV, MP3 or FLAC file a player fetches.
 
     Its formats and its declared size are fixed when it is made, so every part a player
     asks for is cut from the same file.
@@ -263,10 +310,18 @@ class FileStream:
             start of its allowance (see `ALLOWANCE_RATE`).
         """
         self.pcm_format = pcm_format
+        if (
+            output_format.content_type == VERBATIM_FILE_CODEC
+            and output_format.bit_depth > FLAC_MAX_BIT_DEPTH
+        ):
+            output_format = copy(output_format)
+            output_format.bit_depth = FLAC_MAX_BIT_DEPTH
         self.output_format = output_format
         # the length of the audio the file declares, in seconds
         self.seconds = frames / output_format.sample_rate
         self._is_mp3 = output_format.content_type == ContentType.MP3
+        self._is_flac = output_format.content_type == VERBATIM_FILE_CODEC
+        self._declared_frames = frames
         # the format an encode of the file is asked for, and the arguments of its encoder
         self.encode_format = copy(output_format)
         self.encoder_args: list[str] = []
@@ -278,10 +333,16 @@ class FileStream:
             # first it would get dither, which differs from one encode to the next
             self.encode_format.bit_depth = pcm_format.bit_depth
         else:
+            # the frames of a FLAC file add next to nothing to the samples they hold
             self.byte_rate = output_format.pcm_sample_size
             data_size = frames * output_format.channels * (output_format.bit_depth // 8)
-            header = create_streaming_wave_header(output_format, data_size)
-            # ffmpeg only delivers the samples: the header is the file's own
+            header = (
+                flac_verbatim.create_header(output_format, frames)
+                if self._is_flac
+                else create_streaming_wave_header(output_format, data_size)
+            )
+            # ffmpeg only delivers the samples: the header, and the frames of a FLAC
+            # file, are the file's own
             self.encode_format.content_type = ContentType.from_bit_depth(output_format.bit_depth)
         self._head = bytearray(header)
         self.header_size = len(header)
@@ -311,6 +372,11 @@ class FileStream:
     def in_use(self) -> bool:
         """Return whether an encode of the file runs for a player."""
         return bool(self.readers)
+
+    async def load(self) -> None:
+        """Load what an encode of the file needs, off the event loop."""
+        if self._is_flac:
+            await flac_verbatim.load()
 
     def head(self, part: range) -> bytes:
         """
@@ -411,8 +477,13 @@ class FileStream:
 
         :param offset: Offset in the file of the first byte to deliver, past the header.
         :return: The millisecond of the file the encode starts at, and the bytes of its
-            output that come before the offset.
+            output that come before the offset. For a FLAC file those are the bytes of the
+            frames its audio is packed into, see `frame_cut`.
         """
+        if self._is_flac:
+            frame = flac_verbatim.frame_at(offset, self.output_format)
+            second = self._flac_encode_second(frame)
+            return second * 1000, offset - flac_verbatim.frame_offset(frame, self.output_format)
         if self._is_mp3:
             rate = self.output_format.sample_rate
             run_in_frames = -(-RUN_IN_SECONDS * rate // MP3_FRAME_SAMPLES)
@@ -423,6 +494,26 @@ class FileStream:
         data_offset = offset - self.header_size
         second = max(data_offset // self.byte_rate - RUN_IN_SECONDS, 0)
         return second * 1000, data_offset - second * self.byte_rate
+
+    def frame_cut(self, offset: int) -> FrameCut | None:
+        """
+        Return what packs an encode from an offset into the frames of the file.
+
+        None for a file whose encode delivers the bytes of the file itself.
+
+        :param offset: Offset in the file of the first byte to deliver, past the header.
+        """
+        if not self._is_flac:
+            return None
+        frame = flac_verbatim.frame_at(offset, self.output_format)
+        samples_ahead = (
+            frame * flac_verbatim.BLOCK_SIZE
+            - self._flac_encode_second(frame) * self.output_format.sample_rate
+        )
+        return FrameCut(
+            flac_verbatim.VerbatimPacker(self.output_format, self._declared_frames, frame),
+            samples_ahead * self.output_format.channels * (self.output_format.bit_depth // 8),
+        )
 
     def offset_of(self, pcm_size: int) -> int:
         """
@@ -466,6 +557,9 @@ class FileStream:
         :param offset: Offset in the file of the first byte to yield.
         """
         rate = self.output_format.sample_rate
+        if self._is_flac:
+            yield from self._flac_silence(offset)
+            return
         for start in range(offset, self.size, self.byte_rate):
             length = min(self.byte_rate, self.size - start)
             if not self._is_mp3:
@@ -508,4 +602,35 @@ class FileStream:
         sample_rate = self.output_format.sample_rate
         if self._is_mp3:
             return mp3_frame_offset(mp3_frame_count(frames), sample_rate)
+        if self._is_flac:
+            return flac_verbatim.file_size(self.output_format, frames)
         return self.header_size + frames * self.byte_rate // sample_rate
+
+    def _flac_encode_second(self, frame: int) -> int:
+        """
+        Return the second of the file an encode starts at that delivers a FLAC frame.
+
+        :param frame: Number of the frame.
+        """
+        second = frame * flac_verbatim.BLOCK_SIZE // self.output_format.sample_rate
+        return max(second - RUN_IN_SECONDS, 0)
+
+    def _flac_silence(self, offset: int) -> Iterator[bytes]:
+        """
+        Yield a FLAC file as frames of silence, from an offset up to its size.
+
+        :param offset: Offset in the file of the first byte to yield.
+        """
+        audio_format = self.output_format
+        first = flac_verbatim.frame_at(offset, audio_format)
+        last = max(flac_verbatim.frame_count(self._declared_frames) - 1, 0)
+        skip = max(offset - flac_verbatim.frame_offset(first, audio_format), 0)
+        for frame in range(first, last + 1):
+            block_size = flac_verbatim.BLOCK_SIZE
+            if frame == last:
+                block_size = self._declared_frames - last * flac_verbatim.BLOCK_SIZE
+            data = flac_verbatim.silent_frame(frame, block_size, audio_format)[skip:]
+            skip = 0
+            if data := data[: self.size - offset]:
+                yield data
+                offset += len(data)

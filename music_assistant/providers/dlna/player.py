@@ -126,6 +126,13 @@ class DLNAPlayer(PlayerProtocol):
         return True
 
     @property
+    def fetches_flac_files(self) -> bool:
+        """Return whether the renderer gets FLAC as a file as well."""
+        # A Denon or Marantz (HEOS) renderer shows the length of a track only for a FLAC
+        # file: it reads none from a WAV file, nor from the metadata it is handed.
+        return self._runs_heos_firmware()
+
+    @property
     def can_seek_in_file(self) -> bool:
         """Return whether the renderer offers a seek in what it plays now."""
         return self.device is not None and self.device.can_seek_rel_time
@@ -149,6 +156,9 @@ class DLNAPlayer(PlayerProtocol):
     @property
     def default_playback_quality(self) -> PlaybackQuality:
         """Return the playback quality level to use when the user picked none."""
+        if self.fetches_flac_files:
+            # its FLAC file holds the same audio as a WAV file, and shows its length
+            return PlaybackQuality.LOSSLESS_COMPRESSED
         return PlaybackQuality.LOSSLESS_UNCOMPRESSED
 
     @property

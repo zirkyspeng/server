@@ -77,7 +77,7 @@ controllers/streams/
   stream_sources.py    - Ranking of the copies of a media item (local file, streaming accounts) in the order they are tried
   source_selection.py  - SourceSelection: the copies a stream may play, the search for a copy on other services, and the request of its stream details
   audio_buffer.py      - AudioBuffer: in-memory PCM audio buffering with seek support
-  file_stream.py       - FileStream: a track as a WAV or MP3 file with a declared length, for players that fetch files
+  file_stream.py       - FileStream: a track as a WAV, MP3 or FLAC file with a declared length, for players that fetch files
   hls_stream.py        - HlsStream: a track as an HLS stream with its length, FLAC segments in fragmented MP4
   live_hls_stream.py   - LiveHlsStream: a stream without a length as a live HLS stream
   live_sources.py      - LiveSources: a live source that plays on a player, as the stream (or live HLS stream) a player fetches and as raw PCM (AudioSourceStream), selected on its plugin for every stream of it
@@ -373,12 +373,14 @@ The traits are properties of a player's protocol (`PlayerProtocol`, `Delivery` a
 | Trait | What the player gets | Players |
 |-------|----------------------|---------|
 | `fetches_files` | A track, a podcast episode or an audiobook as a file with its real length | Sonos S1 and S2 speakers, DLNA renderers, MusicCast devices, WiiM devices, Raumfeld rooms, Bluesound players, Cast devices and Samsung WAM speakers |
+| `fetches_flac_files` | FLAC as a file as well, of uncompressed frames (see [A Track as a File](#a-track-as-a-file)) | Denon and Marantz (HEOS) renderers on DLNA, which show the length of a track only for a FLAC file |
 | `Delivery.HLS` in the `PlayableFormat.deliveries` of a codec | A track, a podcast episode or an audiobook in that codec as an HLS stream with its length | For FLAC only: Sonos S2 speakers, Bluesound players and Cast devices |
 | `Delivery.HLS` without `Delivery.STREAM` | Every stream without a length in that codec as a live HLS stream | For FLAC only: Sonos S2 speakers and Cast devices |
 | `Delivery.STREAM` | A stream without a length, for what goes out in no other way | Every player, apart from a codec it takes only as HLS |
 | None: the provider calls `get_stream()` | Raw PCM of the same media | AirPlay, Sendspin, Snapcast, the MSX bridge and the universal group |
 | `requires_content_length` | A length it never reaches on every stream that has none of its own | Bluesound, Samsung WAM and Yandex Station |
-| `requires_complete_files` | A file that keeps its declared size when its audio ends short | Cast devices, and Bluesound players and Samsung WAM speakers, which drop the audio they hold when a body ends short |
+| `requires_complete_files` | A file that keeps its declared size when its audio ends short | Cast devices, and Bluesound players, Samsung WAM speakers and Denon and Marantz (HEOS) renderers on DLNA, which drop the audio they hold when a body ends short |
+| `requires_ready_next_file` | Its next track only once the audio of that track can arrive, on a music service that allows a single stream | Denon and Marantz (HEOS) renderers on DLNA, which give up on a next file that stays without audio |
 | `can_seek_in_file` | A seek by Music Assistant in a file or an HLS stream goes to the player's own seek | WiiM devices; Sonos S2 speakers, DLNA renderers, Bluesound players and Google Cast devices that are not a group, while the device reports it can seek |
 | `on_file_requested_again` | Its state read back from the device after it resumed or seeked by itself in a file | DLNA renderers, WiiM devices, Sonos S1 speakers, Raumfeld rooms and Bluesound players |
 | `shows_stream_titles` | The titles of a radio station inside its stream (see [Titles in the Stream](#titles-in-the-stream)) | Sonos S2 speakers |
@@ -400,7 +402,7 @@ A player that is built around files (`PlayerProtocol.fetches_files`) wants the l
 
 #### Which Items Are Files
 
-A file asks for a known duration, WAV or MP3 as output codec (the two whose size is known before the audio is encoded), normal playback speed, a source that can seek and no declared tail overlap, and no mix with its neighbours for a player that needs its files complete (see below). The fade-in of a resume gives way: an item that goes out as a file or an HLS stream plays without it, as the player reads it from many positions. Everything else keeps the stream without a length. So does:
+A file asks for a known duration, WAV or MP3 as output codec (the two whose size is known before the audio is encoded) or FLAC for a player that fetches it as a file (`PlayerProtocol.fetches_flac_files`), normal playback speed, a source that can seek and no declared tail overlap, and no mix with its neighbours for a player that needs its files complete (see below). The fade-in of a resume gives way: an item that goes out as a file or an HLS stream plays without it, as the player reads it from many positions. Everything else keeps the stream without a length. So does:
 
 - An item that plays at another speed: how long its audio is after the change of speed is not known up front.
 - An item whose WAV file would pass 4 GiB, the most the header of a WAV file can count (`fits_in_file`): 6 hours and 45 minutes at 44.1 kHz in 16 bit, a little over 4 hours at 48 kHz in 24 bit. An MP3 file has no such limit.
@@ -418,6 +420,7 @@ For a podcast episode whose source is not open yet that answer counts on a lengt
 
 - The file is virtual. Every request that needs audio gets an encode of its own, read from the track's `AudioBuffer` at the position that belongs to the byte offset, and that encode ends with its connection. Nothing goes to disk; only the first megabyte of a file is kept in memory, because players ask for the start again before they resume or seek.
 - The same offset always gives the same audio. A player may put the bytes of different requests next to each other, so an encode starts a second or more before the part that is asked, and drops what comes before it: filters and resamplers have settled by then. It starts on a whole frame of every format the audio passes through, which for a WAV file is a whole second. What is left is dither, when a WAV file goes from more bits to 16.
+- A FLAC file is made of verbatim frames (`helpers/flac_verbatim.py`): each holds a block of 4096 samples as they are, so its size is known before its audio is, like that of a WAV file, and the header of the file declares the length of the track. The encode delivers PCM from a whole second on; what comes before the frame that holds the first byte asked for is dropped, and the rest is packed into frames (`FileStream.frame_cut`). Audio that ends within a frame is filled up with silence to the end of that frame, so a file only ends on a whole frame. Audio of more than 24 bits is brought down to 24.
 - An MP3 file is a row of frames at a constant bit rate and nothing else: no tag, no Xing header, and no bit reservoir, so no frame holds audio of another one. An encode starts, a second or more before the part, on a frame that sits at the same offset in the whole file, and the encoder gets its audio without dither, so its frames are the very bytes of one encode of the whole file (`MP3_BLOCK_FRAMES` and `mp3_frame_offset` in `file_stream.py` hold the arithmetic). The last 128 bytes, where a renderer looks for an ID3v1 tag before it plays or seeks, are answered with zeros without an encode, also for a renderer that asks for them at the end of a size the file had before its audio ended short of it.
 
 #### The Declared Length
@@ -441,7 +444,7 @@ For a podcast episode whose source is not open yet that answer counts on a lengt
 - Audio that ends before the declared length ends the file in one of two ways.
   - For most players the body just ends; from then on the file has its real size, and a request at or past it gets a `416` with that size.
   - A player that takes that answer as an error instead of as the end of the track (`PlayerProtocol.requires_complete_files`, see [Players by Trait](#players-by-trait)) gets a file that keeps its declared size: the rest of the body is silence, and so is every later part at or past the end of the audio (`FileStream.audio_end`), which is answered without an encode.
-    - `FileStream.silence` makes it from the offsets alone, so the same offset keeps giving the same bytes: zeros in a WAV file, and in an MP3 file the frames it has there, each a header as the encoder writes it for a frame of silence and no audio data. It starts where the encode really ended, so the size is exact whatever a resampler rounds.
+    - `FileStream.silence` makes it from the offsets alone, so the same offset keeps giving the same bytes: zeros in a WAV file, frames of zeros in a FLAC file, and in an MP3 file the frames it has there, each a header as the encoder writes it for a frame of silence and no audio data. It starts where the encode really ended, so the size is exact whatever a resampler rounds.
   - Only a source that was read out for a player that stayed ends a file either way: an encode also ends when its audio is taken away, its player hangs up or the session is replaced, and then nothing is filled and no size is set.
   - A file that misses more than `MAX_FILL_SECONDS` of audio is not filled either and ends as it does for every other player: its item lists far more than the audio that plays has (a preview of a track), and ending early costs the player no more than the audio it still holds.
   - A file with a mix (below) ends early on purpose and is never filled, so `item_delivery` gives such a player no file for a track that is mixed with its neighbours.
