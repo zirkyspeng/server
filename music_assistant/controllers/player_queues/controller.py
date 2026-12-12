@@ -2751,6 +2751,15 @@ class PlayerQueuesController(
         timer = queue_data.step_timer if queue_data is not None else None
         return timer is not None and not timer.cancelled() and timer.when() > self.mass.loop.time()
 
+    def _step_plays(self, queue_id: str) -> bool:
+        """Return whether a step within the queue has started its item within the debounce time."""
+        queue_data = self._queue_data.get(queue_id)
+        return (
+            queue_data is not None
+            and queue_data.step_moved_at >= queue_data.last_step_at
+            and time.monotonic() - queue_data.last_step_at < STEP_DEBOUNCE_SECONDS
+        )
+
     def _require_active_queue(self, queue_id: str) -> PlayerQueue:
         """Return the queue, raising InvalidCommand when it is not active."""
         if (queue := self.get(queue_id)) is None or not queue.active:
@@ -2885,6 +2894,9 @@ class PlayerQueuesController(
         queue_player = self.mass.players.get_player(queue_id, True)
         if queue_player is None:
             raise PlayerUnavailableError(f"Player {queue_id} is not available")
+        if self._step_plays(queue_id):
+            # a step (next, previous) that moved at once has started the item this play asks for
+            return
         if (
             (queue := self.get(queue_id))
             and queue.active
@@ -3311,6 +3323,8 @@ class PlayerQueuesController(
                 return
         with self.mass.players.without_member_power_on():
             await self.play_index(queue_id, index)
+        if (queue_data := self._queue_data.get(queue_id)) is not None:
+            queue_data.step_moved_at = time.monotonic()
 
     async def _play_index(
         self,

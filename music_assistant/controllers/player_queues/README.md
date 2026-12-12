@@ -224,7 +224,9 @@ single step also plays its item at once. A step that follows another one within 
 debounce and stops the move of the step before it, so the items the burst steps over after
 its first one are never loaded, and the first one never shows as current again. The queue
 ignores its player's updates until the item plays, also when a start ends while a step still
-waits (`_step_waits`), and a play action that starts meanwhile drops the pending step.
+waits (`_step_waits`), and a play action that starts meanwhile drops the pending step. A play of the
+queue within that second after a single step has started its item starts nothing more
+(`_step_plays`).
 
 Background and delayed work — the step of a next or previous, the preload and handover of the next
 item, the preparation of its audio buffer, the dynamic and Autoplay refills, the end-of-queue

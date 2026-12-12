@@ -99,6 +99,8 @@ class PlayerQueueData:
     halted_by_command: bool = False
     # when a step within the queue (next, previous) was last asked for, on the monotonic clock
     last_step_at: float = 0.0
+    # when the move of a step last started its item (monotonic clock)
+    step_moved_at: float = -1.0
     # the debounce of the step that was asked for last, for as long as it holds its move back
     step_timer: asyncio.TimerHandle | None = None
     # the stream session that started last, kept when it ends, and the one the queue was last
