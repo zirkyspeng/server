@@ -218,10 +218,12 @@ player-update callbacks are skipped while a queue is mid-transition. A load that
 its new items from the list it started with, so `update_items` keeps the queue on its current item:
 when the player moved on in the meantime, the index follows that item to where it now sits.
 
-A next or previous moves the queue's current item at once, so clients show the new item, and
-plays it after a one-second debounce, so a burst of presses plays only the last one. The queue
-ignores its player's updates until then, and a play action that starts meanwhile drops the
-pending step.
+A next or previous moves the queue's current item at once, so clients show the new item. A
+single step also plays its item at once. A step that follows another one within a second
+(`STEP_DEBOUNCE_SECONDS`) is one of a burst of presses: it plays its item after a one-second
+debounce and replaces the move of the step before it, so the items the burst steps over after
+its first one are never loaded. The queue ignores its player's updates until the item plays,
+and a play action that starts meanwhile drops the pending step.
 
 Background and delayed work — the step of a next or previous, the preload and handover of the next
 item, the preparation of its audio buffer, the dynamic and Autoplay refills, the end-of-queue

@@ -95,6 +95,8 @@ class PlayerQueueData:
     # a command (a pause, a stop) halted the playback of the queue's items and it has not played
     # since: the queue keeps its place, and its player going idle is not the end of the queue
     halted_by_command: bool = False
+    # when a step within the queue (next, previous) was last asked for, on the monotonic clock
+    last_step_at: float = 0.0
     # the stream session that started last, kept when it ends, and the one the queue was last
     # seen playing or paused
     started_session_id: str | None = None

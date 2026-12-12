@@ -216,6 +216,11 @@ FLOW_PLAYOUT_IDLE_TIMEOUT = STREAM_MAX_LEAD_OUT_SECONDS + 60
 LOST_FLOW_RESTART_LIMIT = 3
 LOST_FLOW_RESTART_WINDOW = 600
 
+# Seconds within which a step in a queue (next, previous) counts as one of a row of button
+# presses. A single step moves the queue at once; in a row, the queue moves once no further
+# step followed for this long, so the items that are stepped over are never loaded.
+STEP_DEBOUNCE_SECONDS = 1
+
 # A queue stops once this many of its items in a row got no audio from their source, so it does
 # not run on through its items while a music service or the network is down.
 SOURCE_FAILURE_LIMIT = 3

@@ -86,6 +86,7 @@ from music_assistant.controllers.player_queues.constants import (
     QUEUE_SHUTDOWN_STOP_TIMEOUT,
     REFILL_DELAY,
     SKIP_END_MARGIN,
+    STEP_DEBOUNCE_SECONDS,
 )
 from music_assistant.controllers.player_queues.helpers import (
     committed_index,
@@ -2711,7 +2712,12 @@ class PlayerQueuesController(
     def _step_to_index(
         self, queue_id: str, queue: PlayerQueue, index: int, starts_player: bool
     ) -> None:
-        """Show the item at the index as current at once and move there after a short debounce."""
+        """
+        Show the item at the index as current at once and move there.
+
+        A single step moves right away. A step that follows another one within the debounce
+        time is one of a row of button presses: the queue moves once those have ended.
+        """
         # immediately update current item so UI shows the new track right away
         queue.current_index = index
         queue.current_item = self.get_item(queue_id, index)
@@ -2721,9 +2727,13 @@ class PlayerQueuesController(
         if queue_player := self.mass.players.get_player(queue_id, True):
             queue_player.update_state()
 
-        # debounce rapid next/previous button presses using call_later
+        queue_data = self._queue_data[queue_id]
+        now = time.monotonic()
+        in_a_row = now - queue_data.last_step_at < STEP_DEBOUNCE_SECONDS
+        queue_data.last_step_at = now
+        # a move that already runs for the step before is replaced, as the timer of one is
         self.mass.call_later(
-            1,
+            STEP_DEBOUNCE_SECONDS if in_a_row else 0,
             self._move_to_index,
             queue_id,
             index,
