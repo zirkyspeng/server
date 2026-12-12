@@ -901,25 +901,69 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
         item = prev_state["current_item"]
         # the playback that went idle, which neither a stop nor a play replaced since
         session_id = queue_data.played_session_id
-        if (
-            prev_state["state"] != PlaybackState.PLAYING
-            or item is None
-            or item.media_type in UNENDABLE_MEDIA_TYPES
-            or session_id is None
-            or session_id != queue_data.session_id
-            or (delay := self._end_of_item_advance_delay(queue)) is None
-            or not self.mass.streams.served_to_end(queue_id, session_id, item.queue_item_id)
-        ):
+        if prev_state["state"] != PlaybackState.PLAYING:
+            self._log_no_advance(queue, item, f"it was {prev_state['state']} before")
+            return
+        if item is None or item.media_type in UNENDABLE_MEDIA_TYPES:
+            return
+        if session_id is None or session_id != queue_data.session_id:
+            self._log_no_advance(
+                queue, item, f"its session {session_id} is not {queue_data.session_id}"
+            )
+            return
+        if (delay := self._end_of_item_advance_delay(queue)) is None:
+            self._log_no_advance(queue, item, "the queue leaves this player alone")
             return
         length = (item.streamdetails.duration if item.streamdetails else None) or item.duration
-        if length and prev_state["last_playing_elapsed_time"] < length - END_OF_ITEM_MARGIN:
+        position = prev_state["last_playing_elapsed_time"]
+        reached_its_end = not length or position >= length - END_OF_ITEM_MARGIN
+        if not self.mass.streams.served_to_end(queue_id, session_id, item.queue_item_id):
+            protocol = self.get_playback_protocol(queue_id)
+            if not (
+                length
+                and reached_its_end
+                and protocol is not None
+                and protocol.playback_method is PlaybackMethod.TRACK_BY_TRACK
+            ):
+                self._log_no_advance(
+                    queue, item, f"not all of its audio went out (stopped at {position}s)"
+                )
+                return
+            # a renderer that is started track by track and played the item up to its end
+            # (e.g. a Denon or Marantz that fetched its file over several requests) moved
+            # on, also when no single request of it took the file to its last byte
+            self.logger.info(
+                "%s played %s up to %ss of %ss without a record of all of its audio going "
+                "out, starting the next item from its position",
+                queue.display_name,
+                item.name,
+                position,
+                length,
+            )
+        elif not reached_its_end:
             # stopped before its end with all of its audio in hand
+            self._log_no_advance(queue, item, f"it stopped at {position}s of {length}s")
             return
         self.mass.create_task(
             self._advance_past_ended_item(queue, item.queue_item_id, session_id, delay),
             task_name=f"advance_past_ended_item_{queue_id}",
             task_id=f"advance_past_ended_item_{queue_id}",
             abort_existing=True,
+        )
+
+    def _log_no_advance(self, queue: PlayerQueue, item: QueueItem | None, reason: str) -> None:
+        """
+        Log why a queue whose player went idle with a next item pending does not move on.
+
+        :param queue: The queue.
+        :param item: The item the player played.
+        :param reason: Why the queue stays where it is.
+        """
+        self.logger.info(
+            "%s went idle on %s with a next item pending, not starting it: %s",
+            queue.display_name,
+            item.name if item else None,
+            reason,
         )
 
     async def _advance_past_ended_item(

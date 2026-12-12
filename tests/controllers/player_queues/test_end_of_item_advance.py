@@ -579,15 +579,47 @@ async def test_the_queue_moves_on_from_an_item_only_once(player_kind: Callable[[
     rig.ctrl.play_index.assert_awaited_once()
 
 
-@ADVANCED_BY_THE_QUEUE
-def test_an_item_whose_audio_did_not_all_go_out_did_not_end(
-    player_kind: Callable[[], Any],
-) -> None:
+def test_an_item_whose_audio_did_not_all_go_out_did_not_end() -> None:
     """A player that stopped before it got all of the item's audio stopped short of its end."""
-    rig = _Rig(player_kind())
+    rig = _Rig(_player_queue_with_a_net())
     rig.served_to_end.return_value = False
 
     rig.stop()
+
+    assert rig.tasks == []
+    rig.logger.info.assert_called_once()
+    assert "not all of its audio went out" in rig.logger.info.call_args.args[-1]
+
+
+async def test_a_track_by_track_player_at_the_end_moves_on_without_a_record_of_all_audio() -> None:
+    """A renderer started track by track that played up to the end moves on by its position."""
+    rig = _Rig(player_kinds.track_by_track())
+    rig.served_to_end.return_value = False
+
+    rig.stop(position=197)
+    await rig.wait()
+
+    rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
+
+
+def test_a_track_by_track_player_short_of_the_end_without_all_audio_did_not_end() -> None:
+    """Without all of its audio, a renderer short of the end of the item stays where it is."""
+    rig = _Rig(player_kinds.track_by_track())
+    rig.served_to_end.return_value = False
+
+    rig.stop(position=120)
+
+    assert rig.tasks == []
+    assert "not all of its audio went out" in rig.logger.info.call_args.args[-1]
+
+
+def test_a_track_by_track_item_without_a_length_needs_all_of_its_audio() -> None:
+    """Without a length, the position does not tell that the item ended."""
+    rig = _Rig(player_kinds.track_by_track())
+    rig.items[0].duration = 0
+    rig.served_to_end.return_value = False
+
+    rig.stop(position=37)
 
     assert rig.tasks == []
 
@@ -602,6 +634,7 @@ def test_a_player_that_stopped_well_before_the_end_with_all_audio_in_hand_did_no
     rig.stop(position=120)
 
     assert rig.tasks == []
+    assert "it stopped at 120s of 200s" in rig.logger.info.call_args.args[-1]
 
 
 @ADVANCED_BY_THE_QUEUE
