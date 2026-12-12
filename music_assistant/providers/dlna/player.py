@@ -131,6 +131,14 @@ class DLNAPlayer(PlayerProtocol):
         return self.device is not None and self.device.can_seek_rel_time
 
     @property
+    def requires_complete_files(self) -> bool:
+        """Return whether the renderer needs every file to have the length it declared."""
+        # A Denon or Marantz (HEOS) renderer reports "Could not decode the audio stream" as
+        # soon as the body of a file ends before its declared length: it drops the audio
+        # it still holds and stops instead of going on to its next track.
+        return self._runs_heos_firmware()
+
+    @property
     def default_playback_quality(self) -> PlaybackQuality:
         """Return the playback quality level to use when the user picked none."""
         return PlaybackQuality.LOSSLESS_UNCOMPRESSED
@@ -672,6 +680,13 @@ class DLNAPlayer(PlayerProtocol):
             "RaumfeldGenerator" in service.service_type
             for service in self.device.profile_device.root_device.all_services
         )
+
+    def _runs_heos_firmware(self) -> bool:
+        """Check if the renderer is a Denon or Marantz (HEOS) device."""
+        if not self.device:
+            return False
+        manufacturer = (self.device.manufacturer or "").lower()
+        return "marantz" in manufacturer or "denon" in manufacturer
 
     def _runs_linkplay_firmware(self) -> bool:
         """Check if the renderer runs LinkPlay firmware (e.g. WiiM or Audio Pro)."""

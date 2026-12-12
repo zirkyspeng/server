@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
+import pytest
+
 from music_assistant.constants import PlaybackQuality
 from music_assistant.providers.dlna.player import DLNAPlayer
 
@@ -25,3 +29,23 @@ def test_a_renderer_defaults_to_lossless_uncompressed() -> None:
     player = DLNAPlayer.__new__(DLNAPlayer)
 
     assert player.default_playback_quality is PlaybackQuality.LOSSLESS_UNCOMPRESSED
+
+
+@pytest.mark.parametrize(
+    ("manufacturer", "expected"),
+    [("Marantz", True), ("Denon", True), ("Linkplay Technology Inc.", False), (None, False)],
+)
+def test_a_heos_renderer_needs_complete_files(manufacturer: str | None, expected: bool) -> None:
+    """A Denon or Marantz renderer stops with an error on a file that ends early."""
+    player = DLNAPlayer.__new__(DLNAPlayer)
+    player.device = MagicMock(manufacturer=manufacturer)
+
+    assert player.requires_complete_files is expected
+
+
+def test_a_renderer_without_a_device_needs_no_complete_files() -> None:
+    """A renderer that is not connected is asked for nothing special."""
+    player = DLNAPlayer.__new__(DLNAPlayer)
+    player.device = None
+
+    assert player.requires_complete_files is False
