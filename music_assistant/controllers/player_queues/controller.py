@@ -2727,19 +2727,29 @@ class PlayerQueuesController(
         if queue_player := self.mass.players.get_player(queue_id, True):
             queue_player.update_state()
 
+        task_id = f"queue_play_index_{queue_id}"
         queue_data = self._queue_data[queue_id]
         now = time.monotonic()
         in_a_row = now - queue_data.last_step_at < STEP_DEBOUNCE_SECONDS
         queue_data.last_step_at = now
-        # a move that already runs for the step before is replaced, as the timer of one is
-        self.mass.call_later(
+        if in_a_row:
+            # the move of the step before must not go on to play its item and show it as
+            # current: the next step of the row counts on from the item this one shows
+            self.mass.cancel_task(task_id)
+        queue_data.step_timer = self.mass.call_later(
             STEP_DEBOUNCE_SECONDS if in_a_row else 0,
             self._move_to_index,
             queue_id,
             index,
             starts_player,
-            task_id=f"queue_play_index_{queue_id}",
+            task_id=task_id,
         )
+
+    def _step_waits(self, queue_id: str) -> bool:
+        """Return whether a step within the queue (next, previous) still holds its move back."""
+        queue_data = self._queue_data.get(queue_id)
+        timer = queue_data.step_timer if queue_data is not None else None
+        return timer is not None and not timer.cancelled() and timer.when() > self.mass.loop.time()
 
     def _require_active_queue(self, queue_id: str) -> PlayerQueue:
         """Return the queue, raising InvalidCommand when it is not active."""
@@ -3407,7 +3417,10 @@ class PlayerQueuesController(
                 queue.current_item = queue_item
                 self.signal_update(queue_id)
         finally:
-            self._set_transitioning(queue_id, False)
+            if not self._step_waits(queue_id):
+                # a start that a step replaced leaves the queue on the item of that step,
+                # which the queue keeps to until the step moves it
+                self._set_transitioning(queue_id, False)
             play_action.close()
 
     def _reset_load_state(

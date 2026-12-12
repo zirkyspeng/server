@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
+import pytest
 from music_assistant_models.player_queue import PlayerQueue
 
 from music_assistant.controllers.player_queues import PlayerQueuesController
@@ -70,3 +72,55 @@ def test_a_step_after_a_pause_moves_the_queue_at_once_again() -> None:
             ctrl._step_to_index(QUEUE_ID, queue, index, False)
 
     assert _delays(ctrl) == [0, 0]
+
+
+def test_a_step_in_a_row_stops_the_move_of_the_step_before() -> None:
+    """The item of a step that another one follows does not go on to play."""
+    ctrl, queue = _controller()
+
+    with patch(CLOCK, return_value=1000.0):
+        ctrl._step_to_index(QUEUE_ID, queue, 1, False)
+    ctrl.mass.cancel_task.assert_not_called()
+    with patch(CLOCK, return_value=1000.5):
+        ctrl._step_to_index(QUEUE_ID, queue, 2, False)
+
+    ctrl.mass.cancel_task.assert_called_once_with(f"queue_play_index_{QUEUE_ID}")
+    assert ctrl._queue_data[QUEUE_ID].step_timer is ctrl.mass.call_later.return_value
+
+
+@pytest.mark.parametrize(
+    ("cancelled", "due_in", "waits"),
+    [(False, 0.5, True), (False, 0.0, False), (True, 0.5, False)],
+    ids=["held back", "due", "dropped"],
+)
+def test_a_step_waits_until_its_debounce_ends_or_is_dropped(
+    cancelled: bool, due_in: float, waits: bool
+) -> None:
+    """A step holds its move back for as long as its debounce runs."""
+    ctrl, _queue = _controller()
+    assert ctrl._step_waits(QUEUE_ID) is False
+    ctrl.mass.loop.time.return_value = 50.0
+    timer = Mock()
+    timer.cancelled.return_value = cancelled
+    timer.when.return_value = 50.0 + due_in
+    ctrl._queue_data[QUEUE_ID].step_timer = timer
+
+    assert ctrl._step_waits(QUEUE_ID) is waits
+
+
+@pytest.mark.parametrize("step_waits", [True, False])
+async def test_a_start_that_a_step_replaced_leaves_the_queue_to_that_step(
+    step_waits: bool,
+) -> None:
+    """The queue goes on ignoring its player when a start ends while a step still waits."""
+    ctrl, _queue = _controller()
+    ctrl._drop_pending_step = Mock()
+    ctrl._set_transitioning = Mock()
+    ctrl._own_play_action = Mock(side_effect=asyncio.CancelledError)
+    ctrl._step_waits = Mock(return_value=step_waits)
+
+    with pytest.raises(asyncio.CancelledError):
+        await ctrl._play_index(QUEUE_ID, 1, None, fade_in=False)
+
+    cleared = call(QUEUE_ID, False) in ctrl._set_transitioning.call_args_list
+    assert cleared is not step_waits

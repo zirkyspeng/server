@@ -221,9 +221,10 @@ when the player moved on in the meantime, the index follows that item to where i
 A next or previous moves the queue's current item at once, so clients show the new item. A
 single step also plays its item at once. A step that follows another one within a second
 (`STEP_DEBOUNCE_SECONDS`) is one of a burst of presses: it plays its item after a one-second
-debounce and replaces the move of the step before it, so the items the burst steps over after
-its first one are never loaded. The queue ignores its player's updates until the item plays,
-and a play action that starts meanwhile drops the pending step.
+debounce and stops the move of the step before it, so the items the burst steps over after
+its first one are never loaded, and the first one never shows as current again. The queue
+ignores its player's updates until the item plays, also when a start ends while a step still
+waits (`_step_waits`), and a play action that starts meanwhile drops the pending step.
 
 Background and delayed work — the step of a next or previous, the preload and handover of the next
 item, the preparation of its audio buffer, the dynamic and Autoplay refills, the end-of-queue

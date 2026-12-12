@@ -34,6 +34,8 @@ from music_assistant.controllers.player_queues.constants import CACHE_FORMAT_VER
 from music_assistant.controllers.player_queues.helpers import has_dynamic_source
 
 if TYPE_CHECKING:
+    import asyncio
+
     from music_assistant_models.enums import SleepTimerMode
 
     from music_assistant.controllers.player_queues.helpers import CompareState
@@ -97,6 +99,8 @@ class PlayerQueueData:
     halted_by_command: bool = False
     # when a step within the queue (next, previous) was last asked for, on the monotonic clock
     last_step_at: float = 0.0
+    # the debounce of the step that was asked for last, for as long as it holds its move back
+    step_timer: asyncio.TimerHandle | None = None
     # the stream session that started last, kept when it ends, and the one the queue was last
     # seen playing or paused
     started_session_id: str | None = None
