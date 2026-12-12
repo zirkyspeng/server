@@ -63,3 +63,47 @@ class DLNANotifyServer(UpnpNotifyServer):  # type: ignore[misc,unused-ignore]
             return Response(status=400)
 
         return Response(status=status)
+
+
+# typographic characters a Denon or Marantz (HEOS) renderer would mangle, with their ASCII form
+_HEOS_TEXT_REPLACEMENTS = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u2032": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u2033": '"',
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u2026": "...",
+        "\u00a0": " ",
+        "\u2009": " ",
+        "\u202f": " ",
+    }
+)
+
+
+def heos_safe_text(text: str | None) -> str | None:
+    """
+    Return text that a Denon or Marantz (HEOS) renderer reports back as it was handed over.
+
+    Such a renderer keeps only the low byte of a character above U+00FF in the metadata it
+    reports: a typographic apostrophe (U+2019) comes back as the control character 0x19,
+    which makes every event and answer that holds the metadata invalid XML. Typographic
+    punctuation gets its ASCII form, any other character above U+00FF is left out.
+
+    :param text: The text to hand over.
+    """
+    if text is None:
+        return None
+    text = text.translate(_HEOS_TEXT_REPLACEMENTS)
+    return "".join(char for char in text if ord(char) <= 0xFF)

@@ -5,6 +5,7 @@ import functools
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Concatenate
 from urllib.parse import urljoin, urlparse
@@ -33,6 +34,7 @@ from .constants import (
     STOP_ANSWER_HOLDS_SECONDS,
     STOPPED_POSITION_TIMEOUT,
 )
+from .helpers import heos_safe_text
 
 if TYPE_CHECKING:
     from async_upnp_client.client import UpnpDevice, UpnpService, UpnpStateVariable
@@ -391,6 +393,7 @@ class DLNAPlayer(PlayerProtocol):
         await self._clear_next_media()
         url = await self.provider.mass.streams.resolve_stream_url(self.protocol_id, media)
         serves_as_file = self.mass.streams.stream_url_serves_as_file(url)
+        media = self._renderer_safe_media(media)
         didl_metadata = create_didl_metadata(media, url, serves_as_file)
         title = media.title or media.uri
         # optimistically set the state here to help in case of a player
@@ -426,6 +429,7 @@ class DLNAPlayer(PlayerProtocol):
             # a second handover of the current file must not come after the next track
             await asyncio.wait([check])
         url = await self.provider.mass.streams.resolve_stream_url(self.protocol_id, media)
+        media = self._renderer_safe_media(media)
         didl_metadata = create_didl_metadata(
             media, url, self.mass.streams.stream_url_serves_as_file(url)
         )
@@ -766,6 +770,22 @@ class DLNAPlayer(PlayerProtocol):
         return (
             self._stop_answered_at is not None
             and time.time() - self._stop_answered_at < STOP_ANSWER_HOLDS_SECONDS
+        )
+
+    def _renderer_safe_media(self, media: PlayerMedia) -> PlayerMedia:
+        """
+        Return the media with the texts the renderer reports back unchanged.
+
+        :param media: The media to hand to the renderer.
+        """
+        if not self._runs_heos_firmware():
+            return media
+        return replace(
+            media,
+            title=heos_safe_text(media.title),
+            artist=heos_safe_text(media.artist),
+            album=heos_safe_text(media.album),
+            album_artist=heos_safe_text(media.album_artist),
         )
 
     def _runs_heos_firmware(self) -> bool:
