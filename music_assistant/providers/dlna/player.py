@@ -15,6 +15,7 @@ from aiohttp import ClientPayloadError
 from aiohttp.http_exceptions import ContentLengthError
 from async_upnp_client.exceptions import UpnpError, UpnpResponseError
 from async_upnp_client.profiles.dlna import DmrDevice, TransportState
+from async_upnp_client.utils import str_to_time
 from music_assistant_models.enums import IdentifierType, PlaybackState, PlayerFeature, ProtocolRole
 from music_assistant_models.errors import PlayerUnavailableError
 from music_assistant_models.player import PlayerSource
@@ -30,6 +31,7 @@ from .constants import (
     FILE_START_CHECK_TIMEOUT,
     PLAYER_CONFIG_ENTRIES,
     STOP_ANSWER_HOLDS_SECONDS,
+    STOPPED_POSITION_TIMEOUT,
 )
 
 if TYPE_CHECKING:
@@ -376,6 +378,7 @@ class DLNAPlayer(PlayerProtocol):
         """Handle PLAY MEDIA on given player."""
         assert self.device is not None  # for type checking
         self._cancel_file_start_check()
+        self._attr_stopped_position = None
         # always clear queue (by sending stop) first. A Denon or Marantz renderer that
         # stopped at the end of its track, or that was just told to stop, has nothing to
         # clear: its next track starts sooner
@@ -649,18 +652,19 @@ class DLNAPlayer(PlayerProtocol):
                     (state_variable.value or "") != current_uri
                 ):
                     poll_first = True
-                if state_variable.name == "TransportState" and state_variable.value in (
-                    TransportState.PLAYING,
-                    TransportState.PAUSED_PLAYBACK,
-                ):
-                    self.force_poll = True
-                    poll_first = True
+                if state_variable.name == "TransportState":
                     self.logger.log(
                         VERBOSE_LOG_LEVEL,
                         "Received new state from event for Player %s: %s",
                         self.display_name,
                         state_variable.value,
                     )
+                if state_variable.name == "TransportState" and state_variable.value in (
+                    TransportState.PLAYING,
+                    TransportState.PAUSED_PLAYBACK,
+                ):
+                    self.force_poll = True
+                    poll_first = True
         self.last_seen = time.time()
         self.mass.create_task(self._update_player(poll_first=poll_first))
 
@@ -684,6 +688,18 @@ class DLNAPlayer(PlayerProtocol):
         if (prev_url != current_url) or (prev_state != current_state):
             # fetch track details on state or url change
             self.force_poll = True
+
+        if current_state == PlaybackState.IDLE:
+            if (
+                prev_state in (PlaybackState.PLAYING, PlaybackState.PAUSED)
+                and self._runs_heos_firmware()
+            ):
+                # read before the stop is reported, so the queue that decides whether the
+                # track ended has the renderer's own position at hand. A Denon or Marantz
+                # (HEOS) renderer keeps the position it reached after it stopped
+                await self._read_stopped_position(prev_url or current_url)
+        else:
+            self._attr_stopped_position = None
 
         try:
             self.update_state()
@@ -1006,6 +1022,47 @@ class DLNAPlayer(PlayerProtocol):
                 await self.device.async_subscribe_services(auto_resubscribe=True)
             except UpnpResponseError as err:
                 self.logger.debug("Device rejected subscription: %r", err)
+
+    async def _read_stopped_position(self, url: str) -> None:
+        """
+        Read where the renderer stands in the track it just stopped on.
+
+        A position polled while it played is up to a poll interval old; a Denon or Marantz
+        (HEOS) renderer keeps the position it reached after it stopped, which tells whether
+        it played its track up to the end.
+
+        :param url: The URL of the track the renderer played.
+        """
+        assert self.device is not None  # for type checking
+        self._attr_stopped_position = None
+        action = self.device._action("AVT", "GetPositionInfo")
+        if action is None:
+            return
+        try:
+            async with asyncio.timeout(STOPPED_POSITION_TIMEOUT):
+                result = await action.async_call(InstanceID=0)
+        except (UpnpError, TimeoutError) as err:
+            self.logger.debug(
+                "%s did not report its position after its stop: %r", self.display_name, err
+            )
+            return
+        track_uri = result.get("TrackURI") or ""
+        if track_uri and url and track_uri != url:
+            # it reports another track than the one it was playing
+            return
+        if (position := str_to_time(str(result.get("RelTime") or ""))) is None:
+            return
+        duration = str_to_time(str(result.get("TrackDuration") or ""))
+        self._attr_stopped_position = (
+            position.total_seconds(),
+            duration.total_seconds() if duration else None,
+        )
+        self.logger.debug(
+            "%s stopped at %s of %s",
+            self.display_name,
+            result.get("RelTime"),
+            result.get("TrackDuration"),
+        )
 
     async def _force_avt_action(self, name: str) -> bool:
         """Call an AVTransport action regardless of CurrentTransportActions; False if absent."""

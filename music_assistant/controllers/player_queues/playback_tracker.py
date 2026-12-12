@@ -158,6 +158,9 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
             else:
                 # this may happen if the player is still transitioning between tracks
                 # we ignore this for now and keep the current index as is
+                self._log_skipped_update(
+                    queue_id, self._unrecognised_media_reason(queue_id, player)
+                )
                 return False
 
             # get current/next item based on current index
@@ -169,6 +172,7 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
                 else None
             )
             self._set_position_from_player(queue, elapsed_time)
+            self._log_skipped_update(queue_id, None)
 
         elif not queue.current_item and queue.current_index is not None:
             current_index = queue.current_index
@@ -536,6 +540,73 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
             return False
         protocol = player.resolve_output_protocol()
         return protocol is not None and protocol.paused_position_reliable
+
+    def _log_skipped_update(self, queue_id: str, reason: str | None) -> None:
+        """
+        Log at debug level why updates from the player leave the queue as it is.
+
+        Logged once per reason, and once more when the updates are taken in again.
+
+        :param queue_id: The queue.
+        :param reason: Why the update was skipped, None when it was taken in.
+        """
+        if (queue_data := self._queue_data.get(queue_id)) is None:
+            return
+        if reason == queue_data.skipped_update_reason:
+            return
+        queue_data.skipped_update_reason = reason
+        if reason is None:
+            self.logger.debug("%s follows its player again", queue_data.queue.display_name)
+        else:
+            self.logger.debug(
+                "%s skips the updates of its player: %s", queue_data.queue.display_name, reason
+            )
+
+    def _unrecognised_media_reason(self, queue_id: str, player: Player) -> str:
+        """Return why the media the player reports names no item of the queue's session."""
+        protocol_player = player.resolve_output_protocol()
+        current_media = protocol_player.current_media if protocol_player else None
+        if current_media is None:
+            return "its player reports no media"
+        return (
+            f"its player reports {current_media.uri} (queue item "
+            f"{current_media.queue_item_id}, source {current_media.source_id}), while the "
+            f"session of the queue is {self._queue_data[queue_id].session_id}"
+        )
+
+    def _position_at_stop(
+        self, queue: PlayerQueue, item: QueueItem | None, prev_state: CompareState
+    ) -> float:
+        """
+        Return the position in an item at which the player of the queue stopped.
+
+        That is the last position the queue followed, or for a player that plays track by
+        track the position its renderer reported after it stopped, when that one is further:
+        the position the queue follows can stay behind (e.g. at a slow start of the renderer).
+
+        :param queue: The queue whose player stopped.
+        :param item: The item the player played.
+        :param prev_state: The state of the queue while its player still played.
+        """
+        position = float(prev_state["last_playing_elapsed_time"])
+        if item is None or (protocol := self.get_playback_protocol(queue.queue_id)) is None:
+            return position
+        if protocol.playback_method is not PlaybackMethod.TRACK_BY_TRACK:
+            return position
+        if (stopped := protocol.stopped_position) is None:
+            return position
+        seek_position = item.streamdetails.seek_position if item.streamdetails else 0
+        renderer_position = stopped[0] + (seek_position or 0)
+        if renderer_position <= position:
+            return position
+        self.logger.info(
+            "%s stopped %s at %ss by its renderer, past the %ss the queue followed",
+            queue.display_name,
+            item.name,
+            round(renderer_position, 1),
+            round(position, 1),
+        )
+        return renderer_position
 
     def _parse_player_current_item_id(self, queue_id: str, player: Player) -> str | None:
         """Parse QueueItem ID from Player's current url."""
@@ -915,7 +986,7 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
             self._log_no_advance(queue, item, "the queue leaves this player alone")
             return
         length = (item.streamdetails.duration if item.streamdetails else None) or item.duration
-        position = prev_state["last_playing_elapsed_time"]
+        position = self._position_at_stop(queue, item, prev_state)
         reached_its_end = not length or position >= length - END_OF_ITEM_MARGIN
         if not self.mass.streams.served_to_end(queue_id, session_id, item.queue_item_id):
             protocol = self.get_playback_protocol(queue_id)
@@ -926,7 +997,7 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
                 and protocol.playback_method is PlaybackMethod.TRACK_BY_TRACK
             ):
                 self._log_no_advance(
-                    queue, item, f"not all of its audio went out (stopped at {position}s)"
+                    queue, item, f"not all of its audio went out (stopped at {position:g}s)"
                 )
                 return
             # a renderer that is started track by track and played the item up to its end
@@ -942,7 +1013,7 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
             )
         elif not reached_its_end:
             # stopped before its end with all of its audio in hand
-            self._log_no_advance(queue, item, f"it stopped at {position}s of {length}s")
+            self._log_no_advance(queue, item, f"it stopped at {position:g}s of {length:g}s")
             return
         self.mass.create_task(
             self._advance_past_ended_item(queue, item.queue_item_id, session_id, delay),

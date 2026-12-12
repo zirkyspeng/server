@@ -97,6 +97,8 @@ class PlayerQueueData:
     # a command (a pause, a stop) halted the playback of the queue's items and it has not played
     # since: the queue keeps its place, and its player going idle is not the end of the queue
     halted_by_command: bool = False
+    # why the last update from the player was skipped, logged once until it changes
+    skipped_update_reason: str | None = None
     # when a step within the queue (next, previous) was last asked for, on the monotonic clock
     last_step_at: float = 0.0
     # when the move of a step last started its item (monotonic clock)

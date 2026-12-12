@@ -257,6 +257,7 @@ class PlayerProtocol(ABC):
     # Set this on players that report the end of an item once they played all of it, for a
     # shorter gap between their tracks when they play track by track.
     _attr_track_by_track_advance_delay: float | None = None
+    _attr_stopped_position: tuple[float, float | None] | None = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Warn once about a protocol class that overrides the deprecated `requires_flow_mode`."""
@@ -990,6 +991,19 @@ class PlayerProtocol(ABC):
         wait shortens the gap between the tracks.
         """
         return self._attr_track_by_track_advance_delay
+
+    @property
+    def stopped_position(self) -> tuple[float, float | None] | None:
+        """
+        Return where the renderer itself stood in its track when it last stopped.
+
+        The position in the file it played and the length of that file, as the renderer
+        reported them right after it stopped (None when it reported no length). None while
+        it plays, after a new start, or for a protocol that does not read it. The queue
+        reads it when it decides whether a player that plays track by track stopped at the
+        end of an item, as the position the queue follows can lag behind the renderer.
+        """
+        return self._attr_stopped_position
 
     @property
     def group_members(self) -> list[str]:

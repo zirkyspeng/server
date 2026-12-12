@@ -17,6 +17,9 @@ FILE_START_CHECK_TIMEOUT = 5
 # how long a stop that a renderer answered stands for its state, which its event brings later
 STOP_ANSWER_HOLDS_SECONDS = 5
 
+# how long the position of a renderer that just stopped is waited for, before its stop is reported
+STOPPED_POSITION_TIMEOUT = 2
+
 PLAYER_CONFIG_ENTRIES = [
     create_sample_rates_config_entry(max_sample_rate=192000, max_bit_depth=24),
     # Replace Pause with Stop for legacy audiophile gear that does not support pause on unseekable streams (e.g., radio or chunked HTTP).

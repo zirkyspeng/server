@@ -21,6 +21,7 @@ BASE_URL = "http://ma.local:8097"
 def _controller() -> tuple[PlayerQueuesController, PlayerQueue]:
     """Create a controller whose queue q1 just moved to its second item in session 'new'."""
     ctrl = PlayerQueuesController.__new__(PlayerQueuesController)
+    ctrl.logger = MagicMock()
     ctrl.mass = MagicMock()
     ctrl.mass.streams.base_url = BASE_URL
     items = [

@@ -664,3 +664,49 @@ async def test_the_measured_length_counts_over_the_listed_one(
     await rig.wait()
 
     rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
+
+
+async def test_a_track_by_track_renderer_that_stopped_at_its_end_moves_on_by_its_own_position() -> (
+    None
+):
+    """The queue followed only the start of the item; the renderer itself stood at its end."""
+    rig = _Rig(player_kinds.track_by_track())
+    rig.protocol._attr_stopped_position = (197.0, 200.0)
+
+    rig.stop(position=18)
+    await rig.wait()
+
+    rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
+
+
+def test_a_track_by_track_renderer_that_stopped_midway_stays_where_it_is() -> None:
+    """A renderer stopped in the middle of the item, by its own report, did not end it."""
+    rig = _Rig(player_kinds.track_by_track())
+    rig.protocol._attr_stopped_position = (90.0, 200.0)
+
+    rig.stop(position=18)
+
+    assert rig.tasks == []
+
+
+async def test_the_renderer_position_counts_from_where_the_item_was_started() -> None:
+    """A renderer handed the item from a position reports its place in that rest of it."""
+    rig = _Rig(player_kinds.track_by_track())
+    rig.items[0].streamdetails = _streamdetails(MediaType.TRACK, duration=200)
+    rig.items[0].streamdetails.seek_position = 14
+    rig.protocol._attr_stopped_position = (185.0, 186.0)
+
+    rig.stop(position=20)
+    await rig.wait()
+
+    rig.ctrl.play_index.assert_awaited_once_with(QUEUE_ID, 1)  # type: ignore[attr-defined]
+
+
+def test_the_renderer_position_counts_only_for_a_player_started_track_by_track() -> None:
+    """A player that plays from its own queue is followed by the queue's position."""
+    rig = _Rig(_player_queue_with_a_net())
+    rig.protocol._attr_stopped_position = (197.0, 200.0)
+
+    rig.stop(position=18)
+
+    assert rig.tasks == []

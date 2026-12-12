@@ -1678,6 +1678,7 @@ class PlayerQueuesController(
         if self._queue_data[queue_id].transitioning:
             # we're currently transitioning to a new track,
             # ignore updates from the player during this time
+            self._log_skipped_update(queue_id, "the queue is moving to another item")
             return
         # queue is active and preflight checks passed, update the queue details
         was_playing = queue.state == PlaybackState.PLAYING
