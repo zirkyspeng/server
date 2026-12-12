@@ -1898,6 +1898,10 @@ class _MemberQueue:
     def on_player_update(self, player: Player, changed_values: dict[str, tuple[Any, Any]]) -> None:
         """Ignore the player updates."""
 
+    def starts_next_item_at_once(self, queue_id: str) -> bool:
+        """Hold no queue whose player waits for its next item."""
+        return False
+
     def _drop_pending_step(self, queue_id: str) -> None:
         """Hold no step to drop."""
 
